@@ -44,20 +44,23 @@ model_root = build_sfincs_standalone(
 )
 ```
 
-**Underlying Physics & QA Gates (National v2.0 Standard — 80 m V3 Default)**:
+**Underlying Physics & QA Gates (National v2.2 Unified Standard — `scripts/flood_core.py`)**:
 - **Indonesian Auto-UTM**: Automatic UTM zone detection (`EPSG:32646–32754` via `scripts/geo_utils.py`).
-- **Active Watershed Mask**: Strictly bounded to `das_region` (`setup_mask_active: mask: das_region, reset_mask: true`) so outside-basin and ocean cells remain inactive (`msk=0`) and inland outlets receive `msk=3`.
-- **Subgrid Hypsometry**: 80 m V3 default (or optional 40 m) computational flux mesh with 10 m subgrid elevation tables derived from native 30 m FABDEM via on-the-fly `WarpedVRT`.
+- **Active Watershed Mask & DEM Sanitization**: Strictly bounded to `das_region` (`setup_mask_active: mask: das_region, reset_mask: true`) so outside-basin and ocean cells remain inactive (`msk=0`). Native 30 m FABDEM chips (`v4_vrt_`) undergo strict NoData sanitization (`sanitize_dem_array`: strips `<= -500 m`, `>= 1e6`) and local coastal ocean fill (`fill_coastal_nodata_block`: `< 5.0 m -> 0.0 m`).
+- **Major Caldera Lake Drainage & DEM-Directed Outflows**: Major permanent lakes (`>= 5.0 km²`, e.g., Danau Maninjau, Danau Singkarak) have strictly interior cores (`buffer(-dx)`) eroded to `msk=0` with free-draining `msk=3` shoreline rings inside `data/lake.gpkg` (`extract_major_lake_cores_and_masks`). Perimeter transboundary river crossings (`detect_domain_outflows`) are verified downhill against the DEM (`inflow_rise_thresh_m=2.0 m`), preserve steep coastal headland mouths, and stamp `msk=3` with scale-aware buffers (`max(300 m, 1.5 * dx)`, `all_touched=True`).
+- **Dual-Scale Subgrid Hypsometry**:
+  - **Per-DAS / *Kabupaten* (`1:50,000`, `10 m` output)**: 80 m default (`configs/sfincs_standalone_build_80m_fast.yml`) or 40 m urban (`configs/sfincs_standalone_build.yml`) flux mesh with 10 m subgrid tables.
+  - **Unified Provincial (`1:250,000`, `30 m` output)**: 240 m (`configs/sfincs_standalone_build_sumbar_provincial.yml`) or 120 m (`configs/sfincs_standalone_build_sumbar_120m.yml`) flux mesh with 30 m native FABDEM subgrid tables via `scripts/provincial_domain.py`.
 - **Manning Roughness**: Integer-coded BIG RBI land cover (`data/landcover_rbi.tif`) with `lookup_tables/manning_lookup.csv` & canonical 15-class `lookup_tables/national_rbi_lookup.csv`.
 - **Silted River Burning**: River centerlines enhanced with BIG RBI polygon river widths (`data/rivers_ar.gpkg`) burned into subgrid hypsometry (`rivwth: 8/15/22 m`, `rivdph: 0.35/0.55/0.80 m`, `manning=0.045`).
 - **CNB Infiltration**: SFINCS `v2.4.0+` Curve Number with Recovery (`smaxfile`/`sefffile`/`ksfile` in meters from `data/cn_amc2_100m.tif` & `data/cn_amc3_100m.tif`; NEVER use legacy `scsfile` in `v2.4.0`!).
-- **Boundary Conditioning**: Coastal waterlevel boundaries (`msk=2`) forced with MHHW (`+0.80 m`) via native `sfincs.bnd`/`sfincs.bzs`, and inland outflow boundaries (`msk=3`) snapped to lowest-elevation catchment outlets.
+- **Boundary Conditioning**: Coastal waterlevel boundaries (`msk=2`) forced with MHHW (`+0.80 m`) via native `sfincs.bnd`/`sfincs.bzs`, paired with DEM-directed `msk=3` outflows.
 - **Build-Time & Subgrid QA**: Verifies non-uniform roughness, masked domain, boundary presence, depth peak timing, and exact subgrid hypsometric storage volume (`sfincs_subgrid.nc`).
 
 ---
 
-### Step 2: Extended Recession Direct Rainfall Forcing
-Apply 24-hour design storm hyetographs padded with explicit zero-intensity recession timesteps (default 48 hours = 24 h storm + 24 h recession; extend to 72 h for large basins):
+### Step 2: Extended Recession Direct Rainfall Forcing (Design Storms & Historical Events)
+Apply 24-hour design storm hyetographs (`rp2`–`rp100`) or multi-day historical event reconstructions (e.g., `senyar2025` prepared via `notebook/master/00_sanyar_rainfall_data_preparation.ipynb` using NASA GPM IMERG V07 + BMKG gauge log-space Gaussian-decayed fusion; Huffman et al., 2023; Barnes, 1964; Vila et al., 2009; Funk et al., 2015) padded with explicit zero-intensity recession timesteps scaled dynamically by basin area (`24 h` for `< 500 km²`, `36 h` for `500–1,500 km²`, `48 h` for `1,500–15,000 km²`, and **`60 h` for provincial domains `>= 15,000 km²`** [total `84 h` for 24 h storms; `228 h` for 168 h Cyclone Senyar]). When a named event NetCDF carries real UTC timestamps (e.g., `2025-11-22..2025-11-28`), `prepare_sfincs_direct_rain_forcing()` auto-detects `tref`, `tstart`, and `storm_hours`, and `format_output_rp("senyar2025")` formats clean event tags (`SENYAR2025`):
 
 ```python
 from scripts.sfincs_standalone_pipeline import prepare_sfincs_direct_rain_forcing
@@ -68,7 +71,7 @@ prepare_sfincs_direct_rain_forcing(
     base_model_dir="models_sfincs_standalone",
     rainfall_dir="data/rainfall",
     storm_hours=24,
-    recession_hours=None,       # Auto-scales by basin area (24h / 36h / 48h)
+    recession_hours=None,       # Auto-scales by basin area (24h / 36h / 48h / 60h provincial)
     infiltration_mode="cnb",    # USDA-NRCS smax/seff/ks (never legacy scsfile in v2.4.0)
     coastal_mhhw_m=0.80,        # Coastal MHHW tidal backwater on msk=2 cells
     alpha=0.65,
@@ -105,10 +108,11 @@ run_sfincs_model(
 
 ---
 
-### Step 4: Strict Hydrostatic Downscaling (15 cm Floor) & BNPB Classification
-Downscale water surface elevations ($z_s$) to 10 m topography, strictly remove all depths `< 0.15 m` (15 cm) across Depth, FHI, and Classes (Wing et al., 2018; Sampson et al., 2015; Bates et al., 2021), apply **pure bilinear edge-NaN recovery (`freeboard_m = 0.0`, `max_ext_dist_m = 80.0 m`, `bridge_radius = 3`, `hole_mmu_ha = 1.0`, `smooth_sigma = 1.0`)** + **4-connected `30 m × 30 m` (`0.09 ha`) native FABDEM floor**, and classify according to Perka BNPB No. 02/2012:
+### Step 4: Unified Hydrostatic Downscaling (15 cm Floor), Separated Official MMU Profiles & BNPB Classification
+Both per-DAS (`10 m`, `1:50,000`) and unified provincial (`30 m`, `1:250,000`) workflows invoke the same memory-safe tiled core (`postprocess_sfincs_hazard_unified` in `scripts/flood_core.py`, `TILE_SIZE = 2048`, `< 1.5 GB` RAM) with **one-sided cliff-guarded bilinear downscaling (`max_wse_jump_m = 1.0 m` + downhill active envelope)**, strict **`hmin = 0.15 m` (15 cm)** floor across Depth/FHI/Classes (Wing et al., 2018; Sampson et al., 2015; Bates et al., 2021), pure edge-NaN recovery (`freeboard_m = 0.0`, `max_ext_dist_m = 80.0 m`), three-tier **Van Zuidam (1985)** slope protection (`5°/8°/15°` protecting BIG RBI rivers), and separated statutory Indonesian MMU profiles (`MMU_PROFILES`):
 
 ```python
+# Option A: Per-DAS / Kabupaten (1:50,000, 10 m output — Perka BNPB 02/2012, SNI 6502.3:2010, BIG 18/2021)
 from scripts.sfincs_standalone_pipeline import postprocess_sfincs_hazard
 
 postprocess_sfincs_hazard(
@@ -119,15 +123,52 @@ postprocess_sfincs_hazard(
     hmin=0.15,
     freeboard_m=0.0,
     max_ext_dist_m=80.0,
-    hole_mmu_ha=1.0,
-    island_mmu_ha=0.09,
+    mmu_scale="1:50000",
+    hole_mmu_ha=1.00,
+    island_mmu_ha=1.00,
+    hillslope_mmu_ha=1.00,
     min_hole_ha=0.09,
+    max_wse_jump_m=1.0,
+    hillslope_slope_deg=5.0,
+    max_slope_deg=8.0,
+    steep_cliff_deg=15.0,
     bridge_radius=3,
     smooth_sigma=1.0,
+    tile_size=2048,
     cosmetic=False,
     classification_method="depth",
 )
+
+# Option B: Unified Provincial Sumbar (1:250,000, 30 m output — Perka BNPB 02/2012, SNI 6502.4:2010, BIG 18/2021)
+from scripts.provincial_domain import postprocess_sfincs_hazard_tiled
+
+postprocess_sfincs_hazard_tiled(
+    das_id="SUMBAR_ALL",
+    rp="rp100",
+    base_model_dir="models_sfincs_standalone",
+    output_maps_dir="outputs/Sumbar_All",
+    hmin=0.15,
+    freeboard_m=0.0,
+    max_ext_dist_m=80.0,
+    mmu_scale="1:250000",
+    hole_mmu_ha=1.56,
+    island_mmu_ha=1.56,
+    hillslope_mmu_ha=1.56,
+    min_hole_ha=0.09,
+    max_wse_jump_m=1.0,
+    hillslope_slope_deg=5.0,
+    max_slope_deg=8.0,
+    steep_cliff_deg=15.0,
+    bridge_radius=3,
+    smooth_sigma=1.0,
+    tile_size=2048,
+    classification_method="depth",
+)
 ```
+
+**Official Indonesian MMU Profiles (`flood_core.MMU_PROFILES`)**:
+- **`1:50,000` (*Kabupaten/Kota*, `10 m`)**: `1.00 ha` (`2 mm × 2 mm = 100 m × 100 m`; **Perka BNPB No. 02/2012**, **SNI 6502.3:2010**, **Peraturan BIG No. 18/2021**) + `0.09 ha` (`30 m × 30 m`) sub-DEM pinhole floor (**Hawker et al., 2022**).
+- **`1:250,000` (Provincial, `30 m`)**: `1.56 ha` (`0.5 mm × 0.5 mm = 125 m × 125 m` digital raster MMU; **Perka BNPB No. 02/2012**, **SNI 6502.4:2010**, **Peraturan BIG No. 18/2021**; retains `88.4%` of QField hits vs. `78.3%` at `6.25 ha`) + `0.09 ha` sub-DEM pinhole floor.
 
 **Hazard Tiers (Perka BNPB No. 02/2012 + 15 cm Minimum Flood Depth Cutoff)**:
 - **Class 0 (Dry / Below 15 cm Hazard Cutoff)**: $h < 0.15\text{ m}$
@@ -137,7 +178,7 @@ postprocess_sfincs_hazard(
 
 **Artifact Outputs**:
 - `outputs/<DAS>/<rp>/<DAS_TAG>_<RP_TAG>_Flood_Depth_raw.tif`: Direct downscaled depth before filtering.
-- `outputs/<DAS>/<rp>/<DAS_TAG>_<RP_TAG>_Flood_Depth.tif`: Hydrostatically reconstructed flood depth (wet only where $z_s > z_{\text{DEM}}$).
+- `outputs/<DAS>/<rp>/<DAS_TAG>_<RP_TAG>_Flood_Depth.tif`: Hydrostatically reconstructed flood depth (wet only where $z_s > z_{\text{DEM}}$, embedded with `mmu_scale`, `mmu_standard`, `unified_engine="v2.2"` GeoTIFF tags).
 - `outputs/<DAS>/<rp>/<DAS_TAG>_<RP_TAG>_FloodHazard_Classes.tif`: 3-class BNPB disaster hazard level (with companion `.qml`).
 - `outputs/<DAS>/<rp>/<DAS_TAG>_<RP_TAG>_FloodHazard_Index.tif`: Continuous Fuzzy Large Flood Hazard Index ($0.0 - 1.0$, with companion `.qml`).
 - `outputs/<DAS>/<rp>/qa_report.json`: QA check outputs (roughness, active mask & boundaries, depth-based peak timing, storage volume balance).
@@ -146,7 +187,7 @@ postprocess_sfincs_hazard(
 ---
 
 ### Step 5: Flood Wave Propagation Animation
-Render a dynamic multi-layer satellite GIF showing 72-hour propagation:
+Render a dynamic multi-layer satellite GIF showing flood wave propagation (`hmin=0.15` aligned with hazard cutoff):
 
 ```python
 from scripts.sfincs_standalone_pipeline import create_sfincs_flood_animation
@@ -157,7 +198,7 @@ create_sfincs_flood_animation(
     base_model_dir="models_sfincs_standalone",
     output_maps_dir="outputs",
     fps=2,
-    hmin=0.05,
+    hmin=0.15,
     vmax=3.0,
 )
 ```

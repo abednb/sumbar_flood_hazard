@@ -1,0 +1,137 @@
+{
+  "best_window_name": "W1_reading_date_07WIB_prev_to_07WIB_D (-24h UTC)",
+  "best_offset_hours_from_00Z_D": -24,
+  "window_candidates": {
+    "W1_reading_date_07WIB_prev_to_07WIB_D (-24h UTC)": {
+      "offset_hours_from_00Z_D": -24,
+      "all_sumatera": {
+        "n": 90,
+        "pearson_r": 0.2658,
+        "rmse_mm": 98.31,
+        "mae_mm": 78.13,
+        "mean_gauge_mm": 137.64,
+        "mean_gpm_mm": 81.06,
+        "multiplicative_bias_gauge_over_gpm": 1.698,
+        "median_station_ratio": 1.9838
+      },
+      "sumbar_only": {
+        "n": 32,
+        "pearson_r": 0.5793,
+        "rmse_mm": 81.44,
+        "mae_mm": 73.66,
+        "mean_gauge_mm": 135.45,
+        "mean_gpm_mm": 61.8,
+        "multiplicative_bias_gauge_over_gpm": 2.192,
+        "median_station_ratio": 2.3182
+      }
+    },
+    "W2_calendar_WIB_00WIB_to_24WIB_D (-7h UTC)": {
+      "offset_hours_from_00Z_D": -7,
+      "all_sumatera": {
+        "n": 90,
+        "pearson_r": 0.2095,
+        "rmse_mm": 95.01,
+        "mae_mm": 74.68,
+        "mean_gauge_mm": 137.64,
+        "mean_gpm_mm": 70.69,
+        "multiplicative_bias_gauge_over_gpm": 1.9471,
+        "median_station_ratio": 2.0006
+      },
+      "sumbar_only": {
+        "n": 32,
+        "pearson_r": 0.3673,
+        "rmse_mm": 90.64,
+        "mae_mm": 79.7,
+        "mean_gauge_mm": 135.45,
+        "mean_gpm_mm": 55.75,
+        "multiplicative_bias_gauge_over_gpm": 2.4296,
+        "median_station_ratio": 2.5518
+      }
+    },
+    "W3_synoptic_start_07WIB_D_to_07WIB_next (0h UTC)": {
+      "offset_hours_from_00Z_D": 0,
+      "all_sumatera": {
+        "n": 90,
+        "pearson_r": 0.1152,
+        "rmse_mm": 108.36,
+        "mae_mm": 88.48,
+        "mean_gauge_mm": 137.64,
+        "mean_gpm_mm": 51.48,
+        "multiplicative_bias_gauge_over_gpm": 2.6738,
+        "median_station_ratio": 2.8691
+      },
+      "sumbar_only": {
+        "n": 32,
+        "pearson_r": 0.1774,
+        "rmse_mm": 108.9,
+        "mae_mm": 99.63,
+        "mean_gauge_mm": 135.45,
+        "mean_gpm_mm": 35.83,
+        "multiplicative_bias_gauge_over_gpm": 3.7808,
+        "median_station_ratio": 3.4498
+      }
+    },
+    "W4_next_day_WIB (+17h UTC)": {
+      "offset_hours_from_00Z_D": 17,
+      "all_sumatera": {
+        "n": 90,
+        "pearson_r": 0.0626,
+        "rmse_mm": 123.81,
+        "mae_mm": 106.96,
+        "mean_gauge_mm": 137.64,
+        "mean_gpm_mm": 30.75,
+        "multiplicative_bias_gauge_over_gpm": 4.4758,
+        "median_station_ratio": 4.3258
+      },
+      "sumbar_only": {
+        "n": 32,
+        "pearson_r": 0.1247,
+        "rmse_mm": 116.35,
+        "mae_mm": 107.21,
+        "mean_gauge_mm": 135.45,
+        "mean_gpm_mm": 28.24,
+        "multiplicative_bias_gauge_over_gpm": 4.7965,
+        "median_station_ratio": 4.3793
+      }
+    }
+  },
+  "sumbar_daily_gpm_raw_summary": {
+    "2025-11-23": {
+      "sumbar_mean_mm": 17.4,
+      "sumbar_p95_mm": 45.2,
+      "sumbar_max_mm": 91.7
+    },
+    "2025-11-24": {
+      "sumbar_mean_mm": 18.4,
+      "sumbar_p95_mm": 58.2,
+      "sumbar_max_mm": 110.3
+    },
+    "2025-11-25": {
+      "sumbar_mean_mm": 26.0,
+      "sumbar_p95_mm": 68.1,
+      "sumbar_max_mm": 103.8
+    },
+    "2025-11-26": {
+      "sumbar_mean_mm": 12.6,
+      "sumbar_p95_mm": 34.5,
+      "sumbar_max_mm": 58.1
+    },
+    "2025-11-27": {
+      "sumbar_mean_mm": 33.3,
+      "sumbar_p95_mm": 90.3,
+      "sumbar_max_mm": 171.6
+    },
+    "2025-11-28": {
+      "sumbar_mean_mm": 37.7,
+      "sumbar_p95_mm": 102.3,
+      "sumbar_max_mm": 213.2
+    },
+    "2025-11-29": {
+      "sumbar_mean_mm": 8.9,
+      "sumbar_p95_mm": 26.7,
+      "sumbar_max_mm": 51.5
+    }
+  },
+  "sumbar_8day_mean_total_mm": 158.6,
+  "sumbar_8day_max_total_mm": 504.5
+}

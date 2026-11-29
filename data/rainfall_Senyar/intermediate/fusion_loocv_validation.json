@@ -1,0 +1,61 @@
+{
+  "storm_window_utc": [
+    "2025-11-22 00:00:00",
+    "2025-11-28 23:00:00"
+  ],
+  "storm_hours": 168,
+  "recommended_sfincs_params": {
+    "return_periods": [
+      "senyar2025"
+    ],
+    "tref": "20251122 000000",
+    "tstart": "20251122 000000",
+    "storm_hours": 168,
+    "recession_hours": null
+  },
+  "fusion_parameters": {
+    "window_convention": "W1 (-24h UTC = 07:00 WIB D-1 to 07:00 WIB D)",
+    "corr_length_km": 35.0,
+    "bg_prior_weight": 0.05,
+    "bg_prior_ratio": 1.0,
+    "ratio_bounds": [
+      0.5,
+      4.0
+    ]
+  },
+  "validation_metrics_32_sumbar_station_days": {
+    "raw_gpm_v07": {
+      "n": 32,
+      "pearson_r": 0.5793,
+      "rmse_mm": 81.44,
+      "mae_mm": 73.66,
+      "mean_obs_mm": 135.45,
+      "mean_pred_mm": 61.8,
+      "bias_ratio_obs_over_pred": 2.192
+    },
+    "fused_loocv_out_of_sample": {
+      "n": 32,
+      "pearson_r": 0.4623,
+      "rmse_mm": 43.42,
+      "mae_mm": 32.7,
+      "mean_obs_mm": 135.45,
+      "mean_pred_mm": 133.36,
+      "bias_ratio_obs_over_pred": 1.0157
+    },
+    "fused_insample": {
+      "n": 32,
+      "pearson_r": 0.6738,
+      "rmse_mm": 32.49,
+      "mae_mm": 23.77,
+      "mean_obs_mm": 135.45,
+      "mean_pred_mm": 132.11,
+      "bias_ratio_obs_over_pred": 1.0253
+    }
+  },
+  "outputs": {
+    "raw_gpm_nc": "data\\rainfall_Senyar\\output\\rainfall_senyar2025_gpm_raw_hourly.nc",
+    "fused_primary_nc": "data\\rainfall_Senyar\\output\\rainfall_senyar2025_hourly.nc",
+    "pipeline_ready_nc": "data\\rainfall\\rainfall_senyar2025_hourly.nc",
+    "per_das_summary_csv": "data\\rainfall_Senyar\\intermediate\\senyar_vs_rp100_per_das_summary.csv"
+  }
+}

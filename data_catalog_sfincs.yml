@@ -78,3 +78,8 @@ rainfall_rp100:
   path: data/rainfall/rainfall_rp100_hourly.nc
   data_type: RasterDataset
   driver: netcdf
+
+rainfall_senyar2025:
+  path: data/rainfall/rainfall_senyar2025_hourly.nc
+  data_type: RasterDataset
+  driver: netcdf

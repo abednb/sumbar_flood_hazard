@@ -1,0 +1,91 @@
+station_id,station_name,province,kabupaten_raw,das_cluster,lat,lon,date,rain_mm_day,rank_desc,persentil,in_sumbar_domain,in_sumbar_fusion_buffer,qa_flag
+11090401a,Bandara Lasikin,Aceh,Kab. Simeulue,,2.405964,96.32537199999996,2025-11-25,129.5,7,0.9969293756397134,False,False,ok
+11030301a,Idi Rayeuk,Aceh,Kab. Aceh Timur,,4.952401,97.76124400000002,2025-11-23,118.0,5,0.997752808988764,False,False,ok
+11030301a,Idi Rayeuk,Aceh,Kab. Aceh Timur,,4.952401,97.76124400000002,2025-11-26,177.0,2,0.999438202247191,False,False,ok
+11710601a,Kuta Raja,Aceh,Kota Banda Aceh,,5.568195,95.315399,2025-11-26,160.0,3,0.9990389235944258,False,False,ok
+11710601a,Kuta Raja,Aceh,Kota Banda Aceh,,5.568195,95.315399,2025-11-27,93.5,8,0.9966362325804902,False,False,ok
+11150102a,PT. Socfindo,Aceh,Kab. Nagan Raya,,4.059221,96.2624,2025-11-26,131.2,8,0.9967562557924003,False,False,ok
+13040101a,BPK X Koto Paninjauan,Sumatera Barat,Kab. Tanah Datar,107,-0.44,100.42,2025-11-25,86.0,7,0.9965437788018432,True,True,ok
+13051101a,BPP Sintuk,Sumatera Barat,Kab. Padang Pariaman,111,-0.65,100.26,2025-11-25,131.0,10,0.9948246118458884,True,True,ok
+13051101a,BPP Sintuk,Sumatera Barat,Kab. Padang Pariaman,111,-0.65,100.26,2025-11-27,151.0,7,0.9965497412305924,True,True,ok
+13051101a,BPP Sintuk,Sumatera Barat,Kab. Padang Pariaman,111,-0.65,100.26,2025-11-28,163.0,4,0.9982748706152962,True,True,ok
+13040201a,Batipuh,Sumatera Barat,Kab. Tanah Datar,107,-0.47,100.46,2025-11-24,75.0,10,0.9949748743718592,True,True,ok
+13040201a,Batipuh,Sumatera Barat,Kab. Tanah Datar,107,-0.47,100.46,2025-11-27,148.0,1,1.0,True,True,ok
+13040201a,Batipuh,Sumatera Barat,Kab. Tanah Datar,107,-0.47,100.46,2025-11-28,121.0,3,0.9988833054159688,True,True,ok
+13120601a,Gunung Tuleh,Sumatera Barat,Kab. Pasaman Barat,112,0.24,99.72,2025-11-27,125.0,4,0.9955232232792388,True,True,ok
+13120501a,Kinali,Sumatera Barat,Kab. Pasaman Barat,110,-0.02,99.85,2025-11-25,139.0,8,0.9960674157303372,True,True,ok
+13120501a,Kinali,Sumatera Barat,Kab. Pasaman Barat,110,-0.02,99.85,2025-11-27,156.0,3,0.998314606741573,True,True,ok
+13060501a,Koto Tuo,Sumatera Barat,Kab. Agam,111,-0.37,100.3,2025-11-24,76.0,8,0.99609375,True,True,ok
+13060501a,Koto Tuo,Sumatera Barat,Kab. Agam,111,-0.37,100.3,2025-11-25,77.0,7,0.9966517857142856,True,True,ok
+13060501a,Koto Tuo,Sumatera Barat,Kab. Agam,111,-0.37,100.3,2025-11-27,116.0,2,0.9994419642857144,True,True,ok
+13060501a,Koto Tuo,Sumatera Barat,Kab. Agam,111,-0.37,100.3,2025-11-28,96.5,4,0.9983258928571428,True,True,ok
+13060202a,Lubuk Basung,Sumatera Barat,Kab. Agam,101,-0.29,99.95,2025-11-27,167.0,6,0.9972098214285714,True,True,ok
+13060202a,Lubuk Basung,Sumatera Barat,Kab. Agam,101,-0.29,99.95,2025-11-28,218.5,1,1.0,True,True,ok
+13041401a,Malalo,Sumatera Barat,Kab. Tanah Datar,107,-0.57,100.48,2025-11-23,103.0,8,0.9960893854748604,True,True,ok
+13041401a,Malalo,Sumatera Barat,Kab. Tanah Datar,107,-0.57,100.48,2025-11-25,113.0,6,0.9972067039106144,True,True,ok
+13041401a,Malalo,Sumatera Barat,Kab. Tanah Datar,107,-0.57,100.48,2025-11-27,182.0,3,0.9988826815642458,True,True,ok
+13041401a,Malalo,Sumatera Barat,Kab. Tanah Datar,107,-0.57,100.48,2025-11-28,212.0,1,1.0,True,True,ok
+13040202a,Ombilin weir,Sumatera Barat,Kab. Tanah Datar,107,-0.56,100.55,2025-11-28,65.0,7,0.99609375,True,True,ok
+13050901a,Padang Laring,Sumatera Barat,Kab. Padang Pariaman,101,-0.34,100.09,2025-11-28,185.0,3,0.9982384028185556,True,True,ok
+13770101a,Pariaman,Sumatera Barat,Kota Pariaman,111,-0.6,100.13,2025-11-23,157.0,8,0.9960915689558906,True,True,ok
+13770101a,Pariaman,Sumatera Barat,Kota Pariaman,111,-0.6,100.13,2025-11-27,193.0,3,0.9988833054159688,True,True,ok
+13770101a,Pariaman,Sumatera Barat,Kota Pariaman,111,-0.6,100.13,2025-11-28,165.0,6,0.9966499162479062,True,True,ok
+13080701a,Petok,Sumatera Barat,Kab. Pasaman,110,0.29,100.1,2025-11-27,75.0,6,0.9966405375139976,True,True,ok
+13121101a,Sasak,Sumatera Barat,Kab. Pasaman Barat,110,0.01,99.7,2025-11-25,183.0,6,0.997155858930603,True,True,ok
+13120102a,Sei Baremas,Sumatera Barat,Kab. Pasaman Barat,112,0.24,99.45,2025-11-25,120.0,3,0.9988808058198098,True,True,ok
+13121003a,Sei Talang,Sumatera Barat,Kab. Pasaman Barat,110,0.02,99.79,2025-11-28,111.0,9,0.9953161592505856,True,True,ok
+13081601a,Simpati,Sumatera Barat,Kab. Pasaman,104,0.01,100.16,2025-11-25,95.0,10,0.9926884139482564,True,True,ok
+13050301a,Sunur,Sumatera Barat,Kab. Padang Pariaman,111,-0.67,100.19,2025-11-27,187.5,1,1.0,True,True,ok
+13710704a,Water Plan Semen Padang,Sumatera Barat,Kota Padang,102,-0.96,100.48,2025-11-23,142.0,8,0.996082820369334,True,True,ok
+,Aek Pancur,Sumatera Utara,Kab. Deli Serdang,,3.492,98.79,2025-11-27,144.0,2,0.9994404029099048,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Air Batu Empl,Sumatera Utara,Kab. Deli Serdang,,2.73,99.66,2025-11-27,115.0,2,0.9994337485843716,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,BPP Medang Deras / Barian,Sumatera Utara,Kab. Deli Serdang,,3.38,99.36,2025-11-27,167.3,3,0.9990710636321412,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,BPP Medang Deras / Barian,Sumatera Utara,Kab. Deli Serdang,,3.38,99.36,2025-11-28,216.0,1,1.0,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,BPP Sipaku,Sumatera Utara,Kab. Deli Serdang,,2.94,99.65,2025-11-28,102.0,4,0.9985148514851484,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Bah Bolon,Sumatera Utara,Kab. Deli Serdang,,3.31,99.4,2025-11-27,103.0,4,0.9986091794158554,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Bah Bolon,Sumatera Utara,Kab. Deli Serdang,,3.31,99.4,2025-11-28,162.0,1,1.0,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Besitang,Sumatera Utara,Kab. Deli Serdang,,3.896,97.994,2025-11-26,223.0,1,1.0,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Birubiru,Sumatera Utara,Kab. Deli Serdang,,3.4,98.68,2025-11-27,103.0,8,0.9965703086722196,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Bpp Batang Kuis,Sumatera Utara,Kab. Deli Serdang,,3.62,98.76,2025-11-27,186.0,2,0.9995307367433132,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Cempa,Sumatera Utara,Kab. Deli Serdang,,3.87,98.42,2025-11-26,113.0,2,0.999534016775396,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Cempa,Sumatera Utara,Kab. Deli Serdang,,3.87,98.42,2025-11-27,386.0,1,1.0,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Dolok Masihul,Sumatera Utara,Kab. Deli Serdang,,3.33,99.0,2025-11-27,88.5,5,0.9977116704805492,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Dolok Masihul,Sumatera Utara,Kab. Deli Serdang,,3.33,99.0,2025-11-28,90.0,2,0.9988558352402745,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Gebang,Sumatera Utara,Kab. Deli Serdang,,3.96,98.37,2025-11-26,118.0,3,0.9990224828934506,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Gebang,Sumatera Utara,Kab. Deli Serdang,,3.96,98.37,2025-11-27,390.0,1,1.0,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Huta Padang,Sumatera Utara,Kab. Deli Serdang,,2.829,99.30899999999998,2025-11-28,83.0,7,0.99719232569022,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Kabanjahe,Sumatera Utara,Kab. Deli Serdang,,3.098,98.49,2025-11-27,93.0,3,0.9990675990675992,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Kerajaan,Sumatera Utara,Kab. Deli Serdang,,2.686,98.307,2025-11-26,127.0,1,1.0,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Klambir Lima,Sumatera Utara,Kab. Deli Serdang,,3.64,98.59,2025-11-27,145.0,1,1.0,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Kuala Pekan,Sumatera Utara,Kab. Deli Serdang,,3.537,98.38599999999998,2025-11-27,213.0,1,1.0,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Kwala Begumit,Sumatera Utara,Kab. Deli Serdang,,3.67,98.45,2025-11-27,140.0,2,0.999071494893222,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Kwala Bingei,Sumatera Utara,Kab. Deli Serdang,,3.75,98.45,2025-11-27,130.0,2,0.9995233555767398,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Kwala Nibung,Sumatera Utara,Kab. Deli Serdang,,3.506,98.265,2025-11-27,150.0,3,0.998825601879037,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Manduamas,Sumatera Utara,Kab. Deli Serdang,,2.22,98.25,2025-11-25,148.0,4,0.9983258928571428,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Muara Soma,Sumatera Utara,Kab. Deli Serdang,,0.692,99.365,2025-11-26,187.0,1,1.0,False,True,sumut_kabupaten_metadata_bug_coords_ok
+,Muara Soma,Sumatera Utara,Kab. Deli Serdang,,0.692,99.365,2025-11-27,155.5,5,0.9980401763841256,False,True,sumut_kabupaten_metadata_bug_coords_ok
+,Muara Soma,Sumatera Utara,Kab. Deli Serdang,,0.692,99.365,2025-11-28,121.3,7,0.997060264576188,False,True,sumut_kabupaten_metadata_bug_coords_ok
+,Pancar Jaya,Sumatera Utara,Kab. Deli Serdang,,3.08,98.35,2025-11-27,67.0,9,0.9949776785714286,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Pancur Batu,Sumatera Utara,Kab. Deli Serdang,,3.507,98.58,2025-11-27,261.0,1,1.0,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Panei Hilir,Sumatera Utara,Kab. Deli Serdang,,2.683,100.197,2025-11-28,135.0,1,1.0,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Pardamean,Sumatera Utara,Kab. Deli Serdang,,3.695,98.416,2025-11-27,148.0,1,1.0,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Pargarutan,Sumatera Utara,Kab. Deli Serdang,,1.37,99.28,2025-11-25,71.0,10,0.9949636261891438,False,True,sumut_kabupaten_metadata_bug_coords_ok
+,Pargarutan,Sumatera Utara,Kab. Deli Serdang,,1.37,99.28,2025-11-26,112.0,1,0.9988808058198098,False,True,sumut_kabupaten_metadata_bug_coords_ok
+,Pargarutan,Sumatera Utara,Kab. Deli Serdang,,1.37,99.28,2025-11-27,79.0,7,0.9966424174594292,False,True,sumut_kabupaten_metadata_bug_coords_ok
+,Parlilitan,Sumatera Utara,Kab. Deli Serdang,,2.32,98.46,2025-11-26,152.0,2,0.999534233814625,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Pematang Kerasaan,Sumatera Utara,Kab. Deli Serdang,,3.08,99.3,2025-11-28,86.4,2,0.9994413407821228,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Sei Muka,Sumatera Utara,Kab. Deli Serdang,,3.16,99.56,2025-11-27,113.0,5,0.9981051634296542,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Sei Muka,Sumatera Utara,Kab. Deli Serdang,,3.16,99.56,2025-11-28,132.0,2,0.9995262908574136,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Seribu Dolok,Sumatera Utara,Kab. Deli Serdang,,2.943,98.594,2025-11-27,68.0,5,0.9977653631284916,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Sijambidatuk Bandar,Sumatera Utara,Kab. Deli Serdang,,2.942,99.771,2025-11-28,120.0,3,0.9988833054159688,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Simagomago,Sumatera Utara,Kab. Deli Serdang,,1.55,99.28,2025-11-25,73.0,7,0.9972001866542232,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Simagomago,Sumatera Utara,Kab. Deli Serdang,,1.55,99.28,2025-11-26,68.0,9,0.996266915538964,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Sinabung,Sumatera Utara,Kab. Deli Serdang,,3.128,98.324,2025-11-27,72.0,7,0.9967502321262768,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Tanah Gambus,Sumatera Utara,Kab. Deli Serdang,,3.23,99.42,2025-11-28,132.0,1,1.0,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Tanah Raja,Sumatera Utara,Kab. Deli Serdang,,3.503,99.037,2025-11-27,90.0,6,0.9966499162479062,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Tanjung Gorbus,Sumatera Utara,Kab. Deli Serdang,,3.538,98.85599999999998,2025-11-27,110.0,3,0.9986098239110288,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Tanjung Gorbus,Sumatera Utara,Kab. Deli Serdang,,3.538,98.85599999999998,2025-11-28,83.0,8,0.9967562557924003,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Tanjung Jati,Sumatera Utara,Kab. Deli Serdang,,3.632,98.463,2025-11-27,107.0,3,0.9990566037735849,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Tanjung Maria,Sumatera Utara,Kab. Deli Serdang,,3.304,99.048,2025-11-27,104.0,1,0.9994413407821228,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Tinjowan,Sumatera Utara,Kab. Deli Serdang,,3.099,99.507,2025-11-28,156.0,1,1.0,False,False,sumut_kabupaten_metadata_bug_coords_ok
+,Turangi Lama,Sumatera Utara,Kab. Deli Serdang,,3.45,98.28,2025-11-27,305.0,1,1.0,False,False,sumut_kabupaten_metadata_bug_coords_ok

@@ -74,12 +74,16 @@ def resolve_target_crs(target_crs: Optional[str], reference_path: Union[str, Pat
 def get_dynamic_recession_hours(area_km2: float, min_hours: int = 24) -> int:
     """
     Scales post-storm recession duration to watershed area so flood waves fully drain
-    and pass peak-timing QA (<= 1% late-peaking cells) across both small coastal and large inland basins:
-      - <  500 km² : 24 h (48 h total with 24 h storm)
-      - 500–1500 km²: 36 h (60 h total)
-      - > 1500 km² : 48 h (72 h total)
+    and pass peak-timing QA (<= 1% late-peaking cells) across small coastal, large inland,
+    and unified provincial basins:
+      - <    500 km² : 24 h (48 h total with 24 h storm)
+      - 500–1500 km² : 36 h (60 h total)
+      - 1500–15000 km²: 48 h (72 h total)
+      - >= 15000 km² : 60 h (84 h total, provincial-scale transboundary river travel)
     """
-    if area_km2 >= 1500.0:
+    if area_km2 >= 15000.0:
+        rec = 60
+    elif area_km2 >= 1500.0:
         rec = 48
     elif area_km2 >= 500.0:
         rec = 36

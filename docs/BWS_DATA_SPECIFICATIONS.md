@@ -1,7 +1,7 @@
 # BWS Data Specifications & Requirements: Hydraulic Datasets
 ### Standardized Data Specifications for Integrating Balai Wilayah Sungai (BWS) Infrastructure & Gauge Data into HydroMT-SFINCS
 
-**Target Models:** Standalone HydroMT-SFINCS (National Indonesian v2.0 Standard)  
+**Target Models:** Standalone HydroMT-SFINCS (National Indonesian v2.2 Unified Standard — Per-DAS 1:50,000 & Provincial 1:250,000)  
 **Target Coordinate Reference System (CRS):** Indonesian Auto-UTM (`EPSG:32646–32754`, e.g., `EPSG:32747` for Sumatera Barat) or `EPSG:4326` (WGS 84)  
 **Default Storage Location:** `data_raw/bws/`  
 

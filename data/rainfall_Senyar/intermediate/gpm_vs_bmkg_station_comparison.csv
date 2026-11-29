@@ -1,0 +1,91 @@
+station_name,province,das_cluster,lat,lon,date,in_sumbar_domain,in_sumbar_fusion_buffer,gauge_mm,gpm_bilin_mm,gpm_near_mm,gpm_3x3max_mm,ratio_gauge_over_gpm,diff_gpm_minus_gauge
+Bandara Lasikin,Aceh,,2.405964,96.32537199999996,2025-11-25,False,False,129.5,58.91,64.98,82.77,2.198,-70.59
+Idi Rayeuk,Aceh,,4.952401,97.76124400000002,2025-11-23,False,False,118.0,159.64,155.36,208.83,0.739,41.64
+Idi Rayeuk,Aceh,,4.952401,97.76124400000002,2025-11-26,False,False,177.0,421.1,425.13,457.15,0.42,244.1
+Kuta Raja,Aceh,,5.568195,95.315399,2025-11-26,False,False,160.0,140.68,141.8,157.15,1.137,-19.32
+Kuta Raja,Aceh,,5.568195,95.315399,2025-11-27,False,False,93.5,102.05,96.53,116.88,0.916,8.55
+PT. Socfindo,Aceh,,4.059221,96.2624,2025-11-26,False,False,131.2,68.21,68.65,68.86,1.923,-62.99
+BPK X Koto Paninjauan,Sumatera Barat,107.0,-0.44,100.42,2025-11-25,True,True,86.0,49.14,49.14,51.83,1.75,-36.86
+BPP Sintuk,Sumatera Barat,111.0,-0.65,100.26,2025-11-25,True,True,131.0,48.12,48.72,53.12,2.722,-82.88
+BPP Sintuk,Sumatera Barat,111.0,-0.65,100.26,2025-11-27,True,True,151.0,110.12,110.62,127.93,1.371,-40.88
+BPP Sintuk,Sumatera Barat,111.0,-0.65,100.26,2025-11-28,True,True,163.0,78.25,79.77,79.77,2.083,-84.75
+Batipuh,Sumatera Barat,107.0,-0.47,100.46,2025-11-24,True,True,75.0,24.5,20.43,45.22,3.062,-50.5
+Batipuh,Sumatera Barat,107.0,-0.47,100.46,2025-11-27,True,True,148.0,64.5,63.6,68.73,2.294,-83.5
+Batipuh,Sumatera Barat,107.0,-0.47,100.46,2025-11-28,True,True,121.0,51.67,50.48,61.11,2.342,-69.33
+Gunung Tuleh,Sumatera Barat,112.0,0.24,99.72,2025-11-27,True,True,125.0,62.48,64.93,68.61,2.001,-62.52
+Kinali,Sumatera Barat,110.0,-0.02,99.85,2025-11-25,True,True,139.0,58.47,59.92,72.88,2.377,-80.53
+Kinali,Sumatera Barat,110.0,-0.02,99.85,2025-11-27,True,True,156.0,71.99,73.97,88.78,2.167,-84.01
+Koto Tuo,Sumatera Barat,111.0,-0.37,100.3,2025-11-24,True,True,76.0,31.82,23.07,41.49,2.389,-44.18
+Koto Tuo,Sumatera Barat,111.0,-0.37,100.3,2025-11-25,True,True,77.0,52.84,41.55,64.48,1.457,-24.16
+Koto Tuo,Sumatera Barat,111.0,-0.37,100.3,2025-11-27,True,True,116.0,61.78,62.49,95.51,1.878,-54.22
+Koto Tuo,Sumatera Barat,111.0,-0.37,100.3,2025-11-28,True,True,96.5,53.24,50.7,63.85,1.812,-43.26
+Lubuk Basung,Sumatera Barat,101.0,-0.29,99.95,2025-11-27,True,True,167.0,75.89,78.83,83.92,2.2,-91.11
+Lubuk Basung,Sumatera Barat,101.0,-0.29,99.95,2025-11-28,True,True,218.5,55.39,52.23,71.88,3.945,-163.11
+Malalo,Sumatera Barat,107.0,-0.57,100.48,2025-11-23,True,True,103.0,37.31,33.47,68.68,2.76,-65.69
+Malalo,Sumatera Barat,107.0,-0.57,100.48,2025-11-25,True,True,113.0,42.9,45.33,51.83,2.634,-70.1
+Malalo,Sumatera Barat,107.0,-0.57,100.48,2025-11-27,True,True,182.0,64.67,66.83,105.65,2.814,-117.33
+Malalo,Sumatera Barat,107.0,-0.57,100.48,2025-11-28,True,True,212.0,54.75,53.27,64.51,3.872,-157.25
+Ombilin weir,Sumatera Barat,107.0,-0.56,100.55,2025-11-28,True,True,65.0,55.44,56.03,60.42,1.172,-9.56
+Padang Laring,Sumatera Barat,101.0,-0.34,100.09,2025-11-28,True,True,185.0,65.8,71.88,71.88,2.812,-119.2
+Pariaman,Sumatera Barat,111.0,-0.6,100.13,2025-11-23,True,True,157.0,63.02,63.34,73.92,2.491,-93.98
+Pariaman,Sumatera Barat,111.0,-0.6,100.13,2025-11-27,True,True,193.0,118.32,111.92,127.93,1.631,-74.68
+Pariaman,Sumatera Barat,111.0,-0.6,100.13,2025-11-28,True,True,165.0,68.67,69.31,79.77,2.403,-96.33
+Petok,Sumatera Barat,110.0,0.29,100.1,2025-11-27,True,True,75.0,51.71,55.98,70.14,1.45,-23.29
+Sasak,Sumatera Barat,110.0,0.01,99.7,2025-11-25,True,True,183.0,66.78,60.59,74.13,2.74,-116.22
+Sei Baremas,Sumatera Barat,112.0,0.24,99.45,2025-11-25,True,True,120.0,56.47,55.71,66.28,2.125,-63.53
+Sei Talang,Sumatera Barat,110.0,0.02,99.79,2025-11-28,True,True,111.0,72.82,78.58,78.58,1.524,-38.18
+Simpati,Sumatera Barat,104.0,0.01,100.16,2025-11-25,True,True,95.0,34.9,35.81,45.42,2.722,-60.1
+Sunur,Sumatera Barat,111.0,-0.67,100.19,2025-11-27,True,True,187.5,117.25,127.93,127.93,1.599,-70.25
+Water Plan Semen Padang,Sumatera Barat,102.0,-0.96,100.48,2025-11-23,True,True,142.0,56.43,52.87,72.9,2.516,-85.57
+Aek Pancur,Sumatera Utara,,3.492,98.79,2025-11-27,False,False,144.0,54.23,53.5,66.35,2.655,-89.77
+Air Batu Empl,Sumatera Utara,,2.73,99.66,2025-11-27,False,False,115.0,5.86,6.49,15.16,19.618,-109.14
+BPP Medang Deras / Barian,Sumatera Utara,,3.38,99.36,2025-11-27,False,False,167.3,56.46,57.19,61.35,2.963,-110.84
+BPP Medang Deras / Barian,Sumatera Utara,,3.38,99.36,2025-11-28,False,False,216.0,77.63,78.31,101.8,2.782,-138.37
+BPP Sipaku,Sumatera Utara,,2.94,99.65,2025-11-28,False,False,102.0,88.55,88.93,113.83,1.152,-13.45
+Bah Bolon,Sumatera Utara,,3.31,99.4,2025-11-27,False,False,103.0,48.27,47.24,61.35,2.134,-54.73
+Bah Bolon,Sumatera Utara,,3.31,99.4,2025-11-28,False,False,162.0,81.59,80.23,117.11,1.986,-80.41
+Besitang,Sumatera Utara,,3.896,97.994,2025-11-26,False,False,223.0,393.77,380.25,449.91,0.566,170.77
+Birubiru,Sumatera Utara,,3.4,98.68,2025-11-27,False,False,103.0,57.96,66.35,68.17,1.777,-45.04
+Bpp Batang Kuis,Sumatera Utara,,3.62,98.76,2025-11-27,False,False,186.0,59.39,62.23,98.26,3.132,-126.61
+Cempa,Sumatera Utara,,3.87,98.42,2025-11-26,False,False,113.0,366.57,368.2,447.96,0.308,253.57
+Cempa,Sumatera Utara,,3.87,98.42,2025-11-27,False,False,386.0,144.43,132.12,185.47,2.673,-241.57
+Dolok Masihul,Sumatera Utara,,3.33,99.0,2025-11-27,False,False,88.5,66.53,64.25,73.91,1.33,-21.97
+Dolok Masihul,Sumatera Utara,,3.33,99.0,2025-11-28,False,False,90.0,86.99,84.97,95.86,1.035,-3.01
+Gebang,Sumatera Utara,,3.96,98.37,2025-11-26,False,False,118.0,368.76,357.09,483.67,0.32,250.76
+Gebang,Sumatera Utara,,3.96,98.37,2025-11-27,False,False,390.0,186.77,185.47,240.74,2.088,-203.23
+Huta Padang,Sumatera Utara,,2.829,99.30899999999998,2025-11-28,False,False,83.0,74.93,79.46,87.8,1.108,-8.07
+Kabanjahe,Sumatera Utara,,3.098,98.49,2025-11-27,False,False,93.0,45.27,40.72,53.45,2.055,-47.73
+Kerajaan,Sumatera Utara,,2.686,98.307,2025-11-26,False,False,127.0,28.5,32.01,40.13,4.456,-98.5
+Klambir Lima,Sumatera Utara,,3.64,98.59,2025-11-27,False,False,145.0,69.98,71.04,98.26,2.072,-75.02
+Kuala Pekan,Sumatera Utara,,3.537,98.38599999999998,2025-11-27,False,False,213.0,71.25,75.18,93.79,2.989,-141.75
+Kwala Begumit,Sumatera Utara,,3.67,98.45,2025-11-27,False,False,140.0,80.1,76.96,104.88,1.748,-59.9
+Kwala Bingei,Sumatera Utara,,3.75,98.45,2025-11-27,False,False,130.0,92.64,92.64,142.72,1.403,-37.36
+Kwala Nibung,Sumatera Utara,,3.506,98.265,2025-11-27,False,False,150.0,77.59,83.24,93.79,1.933,-72.41
+Manduamas,Sumatera Utara,,2.22,98.25,2025-11-25,False,False,148.0,27.14,24.44,37.28,5.454,-120.86
+Muara Soma,Sumatera Utara,,0.692,99.365,2025-11-26,False,True,187.0,26.22,29.23,48.74,7.132,-160.78
+Muara Soma,Sumatera Utara,,0.692,99.365,2025-11-27,False,True,155.5,37.43,44.04,49.36,4.155,-118.07
+Muara Soma,Sumatera Utara,,0.692,99.365,2025-11-28,False,True,121.3,30.52,36.83,62.18,3.975,-90.78
+Pancar Jaya,Sumatera Utara,,3.08,98.35,2025-11-27,False,False,67.0,37.3,33.35,54.62,1.796,-29.7
+Pancur Batu,Sumatera Utara,,3.507,98.58,2025-11-27,False,False,261.0,60.25,60.83,76.96,4.332,-200.75
+Panei Hilir,Sumatera Utara,,2.683,100.197,2025-11-28,False,False,135.0,100.81,94.28,112.19,1.339,-34.19
+Pardamean,Sumatera Utara,,3.695,98.416,2025-11-27,False,False,148.0,87.52,76.96,104.88,1.691,-60.48
+Pargarutan,Sumatera Utara,,1.37,99.28,2025-11-25,False,True,71.0,57.01,60.49,65.65,1.245,-13.99
+Pargarutan,Sumatera Utara,,1.37,99.28,2025-11-26,False,True,112.0,49.53,47.88,70.56,2.261,-62.47
+Pargarutan,Sumatera Utara,,1.37,99.28,2025-11-27,False,True,79.0,44.04,45.43,58.32,1.794,-34.96
+Parlilitan,Sumatera Utara,,2.32,98.46,2025-11-26,False,False,152.0,54.28,48.49,82.43,2.8,-97.72
+Pematang Kerasaan,Sumatera Utara,,3.08,99.3,2025-11-28,False,False,86.4,80.81,81.67,88.34,1.069,-5.59
+Sei Muka,Sumatera Utara,,3.16,99.56,2025-11-27,False,False,113.0,29.05,27.31,41.78,3.889,-83.95
+Sei Muka,Sumatera Utara,,3.16,99.56,2025-11-28,False,False,132.0,91.84,91.08,113.83,1.437,-40.16
+Seribu Dolok,Sumatera Utara,,2.943,98.594,2025-11-27,False,False,68.0,36.51,38.05,49.22,1.862,-31.49
+Sijambidatuk Bandar,Sumatera Utara,,2.942,99.771,2025-11-28,False,False,120.0,95.57,96.7,106.73,1.256,-24.43
+Simagomago,Sumatera Utara,,1.55,99.28,2025-11-25,False,False,73.0,36.83,40.12,62.89,1.982,-36.17
+Simagomago,Sumatera Utara,,1.55,99.28,2025-11-26,False,False,68.0,68.16,70.7,87.79,0.998,0.16
+Sinabung,Sumatera Utara,,3.128,98.324,2025-11-27,False,False,72.0,45.13,46.51,54.66,1.595,-26.87
+Tanah Gambus,Sumatera Utara,,3.23,99.42,2025-11-28,False,False,132.0,84.42,84.02,105.6,1.564,-47.58
+Tanah Raja,Sumatera Utara,,3.503,99.037,2025-11-27,False,False,90.0,57.47,58.91,70.76,1.566,-32.53
+Tanjung Gorbus,Sumatera Utara,,3.538,98.85599999999998,2025-11-27,False,False,110.0,57.24,56.76,70.76,1.922,-52.76
+Tanjung Gorbus,Sumatera Utara,,3.538,98.85599999999998,2025-11-28,False,False,83.0,79.78,78.27,88.25,1.04,-3.22
+Tanjung Jati,Sumatera Utara,,3.632,98.463,2025-11-27,False,False,107.0,74.65,76.96,104.88,1.433,-32.35
+Tanjung Maria,Sumatera Utara,,3.304,99.048,2025-11-27,False,False,104.0,68.65,64.25,73.91,1.515,-35.35
+Tinjowan,Sumatera Utara,,3.099,99.507,2025-11-28,False,False,156.0,95.53,113.83,113.83,1.633,-60.47
+Turangi Lama,Sumatera Utara,,3.45,98.28,2025-11-27,False,False,305.0,69.55,74.33,83.24,4.385,-235.45

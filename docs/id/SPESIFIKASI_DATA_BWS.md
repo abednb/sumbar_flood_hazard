@@ -4,7 +4,7 @@
 
 > **Versi Bahasa:** Bahasa Indonesia | [English Version](../BWS_DATA_SPECIFICATIONS.md)
 
-**Model Sasaran:** HydroMT-SFINCS Standalone (Standar Nasional Indonesia v2.0)  
+**Model Sasaran:** HydroMT-SFINCS Standalone (Standar Nasional Terpadu v2.2: Kabupaten 1:50.000 dan Provinsi 1:250.000)  
 **Coordinate Reference System (CRS) Sasaran:** Auto-UTM Indonesia (`EPSG:32646` hingga `EPSG:32754`, contoh: `EPSG:32747` untuk Provinsi Sumatera Barat) atau `EPSG:4326` (WGS 84)  
 **Lokasi Penyimpanan Default:** `data_raw/bws/`
 

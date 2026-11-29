@@ -82,8 +82,6 @@ def validate_flood_map(
 
     with rasterio.open(depth_path) as src:
         raster_crs = src.crs
-        transform = src.transform
-        depth_arr = src.read(1)
         nodata = src.nodata
 
     # Load survey points directly into raster CRS (works for any Indonesian UTM zone)

@@ -11,21 +11,23 @@ Referenced against official Deltares documentation and verified peer-reviewed li
 
 ## 1. Executive Summary & Modeling Strategy
 
-This repository implements a **Standalone 2D Hydrodynamic Flood Hazard Modeling Pipeline** using **Deltares SFINCS** (*Super-Fast INundation of CoastS*, v2.4.0 Galibier Release) via **HydroMT `0.10.1`** and **`hydromt-sfincs 1.2.2`** across all **17 clustered watershed basins** (`DAS_101` to `DAS_114`, with Mentawai disaggregated into `DAS_108_A`–`D`) in Sumatera Barat, Indonesia.
+This repository implements a **Unified Standalone 2D Hydrodynamic Flood Hazard Modeling Pipeline (v2.2)** using **Deltares SFINCS** (*Super-Fast INundation of CoastS*, v2.4.0 Galibier Release) via **HydroMT `0.10.1`** and **`hydromt-sfincs 1.2.2`** across all **17 clustered watershed basins** (`DAS_101` to `DAS_114`, with Mentawai disaggregated into `DAS_108_A`–`D`) as well as a **Unified Whole-Province Sumatera Barat Domain** (`SUMBAR_ALL`, `~45,216.5 km²`). Both workflows execute the exact same Single Source of Truth physics and post-processing core (`scripts/flood_core.py`).
 
-### Core Modeling Principles (National Indonesian *Kabupaten* v2.0 Standard):
+### Core Modeling Principles (National Indonesian *Kabupaten* & Provincial v2.2 Standard):
 1. **Indonesian Auto-UTM & National Portability**:
    Automatically detects the appropriate WGS 84 UTM zone across all of Indonesia (`EPSG:32646–32654` North / `EPSG:32746–32754` South via `scripts/geo_utils.py`) and standardizes BIG RBI land-cover parameterization via the canonical 15-class national table (`lookup_tables/national_rbi_lookup.csv`).
-2. **Dynamic-Recession Direct Rainfall-on-Grid (Unified Pluvial–Fluvial Routing)**:
-   SFINCS applies 24-hour design storm hyetographs directly onto active computational cells, padded with explicit zero-intensity recession hours scaled dynamically by catchment area (`24 h` for `< 500 km²`, `36 h` for `500–1,500 km²`, `48 h` for `> 1,500 km²`), with optional USWB/WMO Areal Reduction Factor (`apply_arf=False` by default) and safe numerical tuning (`alpha=0.65`, `huthresh=0.02`, `viscosity=0`).
-3. **Strict Active Watershed Masking & Coastal MHHW / Outflow Boundaries**:
-   Active cells are strictly masked to the hydrological catchment polygon (`mask: das_region`, `reset_mask: true`) so open ocean and neighboring catchments remain inactive (`msk=0`), cutting active cell counts by 40%–70%. Coastal waterlevel cells (`msk=2`, $z \le 0$) receive **Mean Higher High Water (MHHW `+0.80 m`)** tidal backwater via native `sfincs.bnd`/`sfincs.bzs`, paired with inland outflow boundaries (`msk=3`) snapped to lowest-elevation outlets.
-4. **Subgrid Topography, On-the-Fly DEM Chipping & Pre-Field River Burning**:
-   Defaults to the **80 m flux mesh / 10 m subgrid** (`configs/sfincs_standalone_build_80m_fast.yml`, `nr_subgrid_pixels: 8`, ~13× faster solver), with an optional **40 m flux mesh / 10 m subgrid** high-resolution mode (`configs/sfincs_standalone_build.yml`, `nr_subgrid_pixels: 4`). Per-DAS elevation chips are extracted and bilinearly reprojected on-the-fly via GDAL `WarpedVRT` directly from native **30 m bare-earth FABDEM** (`data_raw/fabdem/FABDEM30m_Sumbar.tif`). River centerlines enhanced with BIG RBI polygon widths (`data/rivers_ar.gpkg`) are burned using vegetated/aggraded Indonesian channel roughness ($n = 0.045$, Chow 1959 / Triatmodjo 2008) and pre-field fallback geometry ($w = 8/15/22\text{ m}$, $d = 0.35/0.55/0.80\text{ m}$, replaceable with BWS cross-section surveys).
+2. **Dynamic-Recession Direct Rainfall-on-Grid (Design Storms & Historical Event Hindcasts)**:
+   SFINCS applies 24-hour design storm hyetographs (`RP2–RP100`) or multi-day historical event rainfall cubes (e.g., Cyclone Senyar Nov 2025 `senyar2025`, 168 h UTC fused from NASA GPM IMERG V07 and 18 BMKG Sumbar gauges via log-space Gaussian-decayed multiplicative bias correction; Huffman et al., 2023; Barnes, 1964; Vila et al., 2009; Funk et al., 2015) directly onto active computational cells, padded with explicit zero-intensity recession hours scaled dynamically by catchment area (`24 h` for `< 500 km²`, `36 h` for `500–1,500 km²`, `48 h` for `1,500–15,000 km²`, and **`60 h` for provincial domains `>= 15,000 km²`**), with auto-event timeline detection, optional USWB/WMO Areal Reduction Factor (`apply_arf=False` by default), and safe numerical tuning (`alpha=0.65`, `huthresh=0.02`, `viscosity=0`).
+3. **Strict Active Watershed Masking, DEM Sanitization, Caldera Lake Drainage & DEM-Directed Outflows**:
+   Active cells are strictly masked to the hydrological catchment polygon (`mask: das_region`, `reset_mask: true`) so open ocean and neighboring catchments remain inactive (`msk=0`), cutting active cell counts by 40%–70%. Native FABDEM chips (`v4_vrt_`) undergo NoData sanitization (`<= -500 m`, `>= 1e6`) and local coastal ocean fill (`< 5.0 m -> 0.0 m`) to prevent steep coastal cliff NoData spikes. Major permanent lakes (`>= 5.0 km²`, e.g., Danau Maninjau, Danau Singkarak, Danau Diateh, Danau Dibaruh) have eroded interior cores (`buffer(-dx)`) removed from the active domain (`msk=0`) and ringed with free-draining shoreline outflows (`msk=3`) inside `data/lake.gpkg` (`extract_major_lake_cores_and_masks`) to prevent caldera water towers. Coastal waterlevel cells (`msk=2`, $z \le 0$) receive **Mean Higher High Water (MHHW `+0.80 m`)** tidal backwater via native `sfincs.bnd`/`sfincs.bzs`, paired with R-tree **DEM-directed transboundary river outflows (`msk=3`, `detect_domain_outflows`)** that verify downhill drainage (`inflow_rise_thresh_m=2.0 m`), retain steep coastal headland river mouths, and rasterize with scale-aware buffers (`max(300 m, 1.5 × dx)`, `all_touched=True`).
+4. **Dual-Scale Subgrid Topography, On-the-Fly DEM Chipping & Pre-Field River Burning**:
+   - **Per-DAS / *Kabupaten* (`1:50,000`, `10 m` output)**: Defaults to **80 m flux mesh / 10 m subgrid** (`configs/sfincs_standalone_build_80m_fast.yml`, `nr_subgrid_pixels: 8`, ~13× faster solver), with optional **40 m flux mesh / 10 m subgrid** (`configs/sfincs_standalone_build.yml`, `nr_subgrid_pixels: 4`).
+   - **Unified Provincial (`1:250,000`, `30 m` output)**: Uses **240 m flux / 30 m native FABDEM subgrid** (`configs/sfincs_standalone_build_sumbar_provincial.yml`, 8–16 GB RAM) or **120 m flux / 30 m subgrid** (`configs/sfincs_standalone_build_sumbar_120m.yml`, 16–32 GB RAM).
+   - Elevation chips are extracted and bilinearly reprojected on-the-fly via GDAL `WarpedVRT` directly from native **30 m bare-earth FABDEM** (`data_raw/fabdem/FABDEM30m_Sumbar.tif`). River centerlines enhanced with BIG RBI polygon widths (`data/rivers_ar.gpkg`) are burned using vegetated/aggraded Indonesian channel roughness ($n = 0.045$, Chow 1959 / Triatmodjo 2008) and pre-field fallback geometry ($w = 8/15/22\text{ m}$, $d = 0.35/0.55/0.80\text{ m}$, replaceable with BWS cross-section surveys).
 5. **Modern USDA-NRCS Curve Number Infiltration (`CNB`, Single-Counted AMC)**:
    Uses SFINCS `v2.4.0+` Curve Number with Recovery (`smaxfile`, `sefffile`, `ksfile` in meters) derived from **Kementan Soil HSG × BIG RBI Land Cover** (`scripts/generate_cn_raster.py`, single-counted `AMC-II` for `RP2–RP10` and `AMC-III` via `cn2_to_cn3` for `RP25–RP100` with `initial_sat_frac=0.0`, `seff = S_max`, strictly avoiding AMC double-counting per **USDA-NRCS NEH Part 630**, **SNI 2415:2016**, and Deltares SFINCS), avoiding the broken legacy `scsfile` binary path in SFINCS `v2.4.0` (with constant-loss `data/soil_infiltration_100m.tif` retained as an explicit fallback).
-6. **Strict Hydrostatic Post-Processing (15 cm Floor), Subgrid QA & BNPB Standards**:
-   Downscales water surface elevations ($z_s$) bilinearly onto 10 m subgrid topography, strictly removes all pixels below **`MIN_FLOOD_DEPTH_M = 0.15 m` (15 cm)** across Depth, FHI, and Classes rasters (Wing et al., 2018; Sampson et al., 2015; Bates et al., 2021), repairs coarse-cell bilinear edge-NaN dropouts purely where true simulated $z_s - z_{\text{DEM}} \ge 0.15\text{ m}$ (`freeboard_m = 0.0`, `max_ext_dist_m = 80.0 m = 1.0 × dx`, zero synthetic water inflation; Neal et al., 2012; Schumann et al., 2014), protects mapped RBI river channels during steep-slope pruning ($\ge 8^\circ$, Van Zuidam, 1985), applies **road/bund bridging (`bridge_radius = 3` / `30 m`)**, **4-connected `30 m × 30 m` (`0.09 ha`) native FABDEM floor** (`island_mmu_ha=0.09`, `min_hole_ha=0.09`), `1.0 ha` hydrostatically submerged void limit (`2 mm × 2 mm` @ 1:50,000; $\sigma = 1.0\text{ px}$; **SNI 6502.3:2010** & **Peraturan BIG No. 18/2021**), verifies mass conservation via **exact subgrid hypsometric storage curves** (`sfincs_subgrid.nc`), and classifies hazard tiers per **Perka BNPB No. 02/2012** alongside a continuous Fuzzy Large FHI surrogate and outlier-screened QField validation.
+6. **Unified Hydrostatic Post-Processing (15 cm Floor), Cliff-Guarded Downscaling & Separated Official MMU Profiles**:
+   Runs identically across both 10 m (`1:50,000`) and 30 m (`1:250,000`) workflows via tiled halo streaming (`TILE_SIZE = 2048`, `< 1.5 GB` peak RAM in `scripts/flood_core.py`): applies **one-sided hydraulic-continuity cliff-guarded bilinear downscaling** (`max_wse_jump_m = 1.0 m` + `zs_active` downhill envelope), removes all pixels `< 0.15 m` (15 cm; Wing et al., 2018; Sampson et al., 2015; Bates et al., 2021), repairs edge-NaN dropouts purely (`freeboard_m = 0.0`, `max_ext_dist_m = 80.0 m`; Neal et al., 2012; Schumann et al., 2014), enforces three-tier **Van Zuidam (1985)** slope protection (`5°/8°/15°` with mapped BIG RBI river protection), bridges roads/embankments (`bridge_radius = 3` / `30 m`), applies official scale-specific Indonesian MMU profiles (**`1.00 ha`** @ `1:50,000` per **SNI 6502.3:2010** vs. **`1.56 ha`** @ `1:250,000` per **SNI 6502.4:2010**, both with `0.09 ha` sub-DEM pinhole floor per **Hawker et al., 2022**, **Peraturan BIG No. 18/2021**, and **Perka BNPB No. 02/2012**), verifies mass balance via **exact subgrid hypsometric storage curves** (`sfincs_subgrid.nc`), and classifies hazard tiers per **Perka BNPB No. 02/2012** alongside a continuous Fuzzy Large FHI surrogate and outlier-screened QField validation.
 
 ---
 
@@ -53,8 +55,8 @@ Where $R$ is the subgrid hydraulic radius and $n$ is the distributed Manning rou
 
 ## 3. Physical Soil Infiltration Parameterization
 
-### 3.1 Primary v2.0 Standard: USDA-NRCS Curve Number with Recovery (`CNB`)
-By default (`infiltration_mode="cnb"`), the v2.0 pipeline uses SFINCS `v2.4.0+` **Curve Number with Recovery (`smaxfile`, `sefffile`, `ksfile`)** in meters derived by `scripts/generate_cn_raster.py` from **Kementan Soil Texture (HSG A–D) × Canonical BIG RBI Land Cover (`lookup_tables/national_rbi_lookup.csv`)**:
+### 3.1 Primary v2.2 Standard: USDA-NRCS Curve Number with Recovery (`CNB`)
+By default (`infiltration_mode="cnb"`), the v2.2 pipeline uses SFINCS `v2.4.0+` **Curve Number with Recovery (`smaxfile`, `sefffile`, `ksfile`)** in meters derived by `scripts/generate_cn_raster.py` from **Kementan Soil Texture (HSG A–D) × Canonical BIG RBI Land Cover (`lookup_tables/national_rbi_lookup.csv`)**:
 * **Maximum Soil Moisture Retention**: $S_{\max} = \left(\frac{1000}{\text{CN}} - 10\right) \times 0.0254\text{ m}$
 * **Return-Period Antecedent Moisture (Single-Counted per USDA-NRCS NEH Part 630 & SNI 2415:2016)**:
   - Frequent storms (`RP2`–`RP10`): `data/cn_amc2_100m.tif` (`AMC-II` average condition, `initial_sat_frac = 0.0` → `seff = S_max(AMC-II)`)
@@ -92,19 +94,19 @@ graph TD
         P0 --> C3["data/rivers.gpkg & rivers_ar.gpkg"]
     end
 
-    subgraph Stage1to5["Stages 1-5: Standalone SFINCS Execution (National v2.0)"]
-        C1 & C2 & C3 --> S1["Step 1: WarpedVRT Chip + Masked Base Model + Silted Rivers"]
-        S1 --> M1["models_sfincs_standalone/DAS_XXX"]
-        M1 --> S2["Step 2: 24h Rain + Auto-Recession + CNB + MHHW (+0.80m)"]
-        S2 --> M2["models_sfincs_standalone/DAS_XXX_rpYY"]
+    subgraph Stage1to5["Stages 1-5: Unified SFINCS Execution (National v2.2 — flood_core.py)"]
+        C1 & C2 & C3 --> S1["Step 1: Sanitized WarpedVRT Chip + Masked Base Model + Lake Cores + DEM Outflows"]
+        S1 --> M1["models_sfincs_standalone/DAS_XXX (or SUMBAR_ALL)"]
+        M1 --> S2["Step 2: 24h Rain + Auto-Recession (24-60h) + CNB + MHHW (+0.80m)"]
+        S2 --> M2["models_sfincs_standalone/DAS_XXX_rpYY (or SUMBAR_ALL_rpYY)"]
         M2 --> S3["Step 3: Native SFINCS Solver (bin/sfincs.exe)"]
         S3 --> O1["sfincs_map.nc"]
-        O1 --> S4["Step 4: Bilinear Downscale, Option B Margin, 4-Conn 30x30m & BNPB"]
-        S4 --> R1["outputs/DAS_XXX/rpYY/DASXXX_RPYY_Flood_Depth.tif"]
-        S4 --> R2["outputs/DAS_XXX/rpYY/DASXXX_RPYY_FloodHazard_Classes.tif"]
-        S4 --> R3["outputs/DAS_XXX/rpYY/DASXXX_RPYY_FloodHazard_Index.tif"]
-        S4 --> QA1["outputs/DAS_XXX/rpYY/qa_report.json (Subgrid Hypsometry)"]
-        S4 --> QA2["outputs/DAS_XXX/rpYY/survey_validation.json"]
+        O1 --> S4["Step 4: Tiled Cliff-Guarded Downscale, 15cm Floor, 5°/8°/15° Slopes, Scale MMU & BNPB"]
+        S4 --> R1["outputs/{DAS_XXX|Sumbar_All}/rpYY/..._Flood_Depth.tif"]
+        S4 --> R2["outputs/{DAS_XXX|Sumbar_All}/rpYY/..._FloodHazard_Classes.tif"]
+        S4 --> R3["outputs/{DAS_XXX|Sumbar_All}/rpYY/..._FloodHazard_Index.tif"]
+        S4 --> QA1["outputs/{DAS_XXX|Sumbar_All}/rpYY/qa_report.json (Subgrid Hypsometry)"]
+        S4 --> QA2["outputs/{DAS_XXX|Sumbar_All}/rpYY/survey_validation.json"]
     end
 ```
 
@@ -124,14 +126,32 @@ Flood hazard classification follows **Peraturan Kepala BNPB No. 02 Tahun 2012 (P
 To complement the statutory discrete Perka BNPB No. 02/2012 tiers (`0.333`, `0.667`, `1.000`), a continuous sigmoidal surrogate (Klir & Yuan, 1995) calibrated to the `0.76 m` and `1.50 m` BNPB depth thresholds is also generated (`NaN` for $h < 0.15\text{ m}$):
 $$\text{FHI}(h) = \frac{1}{1 + \left(\frac{h}{x_0}\right)^{-s}}, \quad x_0 = 1.125\text{ m},\; s = 1.75$$
 
-### 5.3 Strict Hydrostatic Post-Processing (15 cm Floor), Anti-Aliasing & 4-Connected `30 m × 30 m` Floor
-To eliminate sub-sensor discretization artifacts and bilinear edge-NaN dropouts **without inventing synthetic water volume**, the post-processing engine executes a 6-stage strictly hydrostatic filter:
-1. **15 cm Hazard Cutoff & Steep Hillslope Pruning with RBI River Protection**: Strictly removes all pixels below `hmin = 0.15 m` (15 cm; Wing et al., 2018; Sampson et al., 2015; Bates et al., 2021) and prunes isolated 1-pixel steep hillside sheet-flow noise ($\ge 8^\circ$, Van Zuidam, 1985) while **always protecting mapped BIG RBI river corridors** (30 m buffer) so mountain flash-flood (*banjir bandang*) channels remain intact.
-2. **Pure Bilinear Edge-NaN Recovery (`freeboard_m = 0.0`, `max_ext_dist_m = 80.0 m`)**: Extrapolates the smoothed simulated water surface ($z_s$) outward up to `1.0 × dx` (`80 m` on 80 m mesh; `40 m` on 40 m mesh) strictly to repair bilinear edge-NaN dropouts where true simulated $z_s - z_{\text{DEM}} \ge 0.15\text{ m}$ (Neal et al., 2012; Schumann et al., 2014). Deterministic `freeboard_m` is strictly **`0.0 m`** (zero invented water; DEM vertical error belongs exclusively in optional sensitivity envelopes).
-3. **Hydro-morphological Bridging & Enclosed Hole-Filling**: Disk kernel (`bridge_radius=3`, 30 m radius matching Indonesian arterial roads/embankments `10–30 m` wide) bridges narrow road cuts/culverts and fills enclosed flat voids (`hole_mmu_ha=1.0`, `2 mm × 2 mm` legibility @ 1:50,000; **SNI 6502.3:2010** & **Peraturan BIG No. 18/2021**) **strictly where hydrostatically submerged** ($z_s - z_{\text{DEM}} \ge 0.15\text{ m}$; never clamping shallow depths upward!).
-4. **Boundary Anti-Aliasing**: Euclidean signed-distance transform smoothing ($\sigma = 1.0\text{ px}$; Borgefors, 1986) removes jagged pixel staircases; any post-smoothed pixel falling `< 0.15 m` is strictly set to `NaN`.
-5. **4-Connected `30 m × 30 m` (`0.09 ha`) Pinhole & Speck Cleanup**: Enforces a resolution-independent **1-FABDEM-pixel (`0.09 ha`) floor** (`island_mmu_ha=0.09`, `min_hole_ha=0.09`; Hawker et al., 2022) using 4-connectivity (rook neighbors) to eliminate 100% of sub-sensor pinholes and scattered diagonal edge specks in QGIS.
-6. **Subgrid Hypsometric QA & Survey Validation**: Verifies mass balance directly from `sfincs_subgrid.nc` (`z_level`, `z_volmax`) in `scripts/qa_checks.py` and validates against outlier-screened QField observations (`hmin=0.15`, `max_valid_depth_m=8.0` in `scripts/validate_against_survey.py`).
+### 5.3 Unified Hydrostatic Post-Processing (v2.2), Cliff-Guarded Downscaling & Official Indonesian Scale-Specific MMU Profiles
+To eliminate coarse-grid discretization artifacts, mountain cliff bleed, volcanic-apron checkerboard ("polka-dot") specks, and bilinear edge-NaN dropouts **without inventing synthetic water volume**, both per-DAS (`10 m`) and provincial (`30 m`) workflows execute the exact same 7-stage strictly hydrostatic tiled filter (`postprocess_sfincs_hazard_unified` in `scripts/flood_core.py`, `TILE_SIZE = 2048`, `< 1.5 GB` peak RAM):
+
+1. **One-Sided Hydraulic-Continuity Cliff-Guarded Bilinear Downscaling (`max_wse_jump_m = 1.0 m`)**:
+   Dry and sub-cutoff coarse cells (`zsmax - zb < hmin` or `msk != 1`) are masked before bilinear reprojection (`prepare_wet_zsmax_grid(return_active=True)`). Upward cross-cliff jumps (`zs_bil_wet > zs_nn + 1.0 m`) snap back to the exact nearest wet cell `zs_nn`, while downhill surfaces follow the terrain-following active envelope `min(zs_wet_smooth, zs_bil_all)` (Neal et al., 2012; Schumann et al., 2014). This eliminates both 200+ m Bukit Barisan cliff bleed and coarse-grid (`240 m`) volcanic-apron polka-dot bands while keeping lowland floodplains smoothly interpolated.
+2. **15 cm Hazard Cutoff & Three-Tier Geomorphic Slope Protection with RBI River Shield**:
+   Strictly removes all pixels below `hmin = 0.15 m` (15 cm; Wing et al., 2018; Sampson et al., 2015; Bates et al., 2021) and applies three **Van Zuidam (1985)** geomorphological slope guards while **always protecting mapped BIG RBI river corridors** (`30 m` buffer) so mountain flash-flood (*banjir bandang*) channels remain intact:
+   - **`hillslope_slope_deg = 5.0°`**: sieves disconnected non-river hillslope micro-patches smaller than `hillslope_mmu_ha` (`1.00 ha` @ 1:50,000; `1.56 ha` @ 1:250,000).
+   - **`max_slope_deg = 8.0°`**: prunes narrow unchannelized steep hillslope sheet-flow ribbons.
+   - **`steep_cliff_deg = 15.0°`**: prunes unchannelized steep cliff-wall subgrid pooling artifacts.
+3. **Pure Bilinear Edge-NaN Recovery (`freeboard_m = 0.0`, `max_ext_dist_m = 80.0 m`)**:
+   Extrapolates the smoothed simulated water surface ($z_s$) outward up to `max_ext_dist_m` (`80 m` standard across 10 m and 30 m unified outputs; `40 m` on 40 m urban mesh) strictly to repair bilinear edge-NaN dropouts where true simulated $z_s - z_{\text{DEM}} \ge 0.15\text{ m}$ (Neal et al., 2012; Schumann et al., 2014). Deterministic `freeboard_m` is strictly **`0.0 m`** (zero invented water).
+4. **Hydro-morphological Bridging & Enclosed Hole-Filling**:
+   Disk kernel (`bridge_radius=3`, `30 m` physical radius matching Indonesian arterial roads/embankments `10–30 m` wide, automatically converted to pixels on 10 m vs. 30 m grids; Soille, 2003) bridges narrow road cuts/culverts and fills enclosed flat voids up to `hole_mmu_ha` **strictly where hydrostatically submerged** ($z_s - z_{\text{DEM}} \ge 0.15\text{ m}$; dry hills remain dry).
+5. **Boundary Anti-Aliasing**:
+   Euclidean signed-distance transform smoothing ($\sigma = 1.0\text{ px}$ physical equivalent; Borgefors, 1986) removes jagged pixel staircases; any post-smoothed pixel falling `< 0.15 m` is strictly set to `NaN`.
+6. **Separated Official Indonesian Scale-Specific MMU Profiles (`MMU_PROFILES`)**:
+   Both workflows enforce 4-connected cleanup and write the governing statutory standard directly into GeoTIFF metadata tags (`mmu_scale`, `mmu_standard`, `unified_engine="v2.2"`):
+
+   | Workflow & Master Notebook | Statutory Scale | Output Pixel | `island_mmu_ha` / `hole_mmu_ha` / `hillslope_mmu_ha` | Sub-DEM Floor (`min_hole_ha`) | Regulatory & Scientific Justification |
+   | :--- | :---: | :---: | :---: | :---: | :--- |
+   | **Per-DAS / *Kabupaten*** (`01_sfincs_flood_hazard_run.ipynb`) | **1:50,000** | `10 m` | **`1.00 ha`** (`100 m × 100 m` = `2 mm × 2 mm`) | `0.09 ha` (`30 m × 30 m`) | **Perka BNPB No. 02/2012** (*Kabupaten/Kota* 1:50,000), **SNI 6502.3:2010**, **Peraturan BIG No. 18/2021**; sub-DEM pinhole floor = 1 native FABDEM pixel (**Hawker et al., 2022**). |
+   | **Unified Provincial** (`02_sfincs_flood_hazard_sumbar_all.ipynb`) | **1:250,000** | `30 m` | **`1.56 ha`** (`125 m × 125 m` = `0.5 mm × 0.5 mm`) | `0.09 ha` (`30 m × 30 m`) | **Perka BNPB No. 02/2012** (Provinsi 1:250,000), **SNI 6502.4:2010**, **Peraturan BIG No. 18/2021** (`0.5 mm` digital raster legibility; empirically retains `88.4%` [61/69] of provincial QField hits vs. `78.3%` under a coarser `6.25 ha` print-minimum sieve). |
+
+7. **Subgrid Hypsometric QA & Survey Validation**:
+   Verifies mass balance directly from `sfincs_subgrid.nc` (`z_level`, `z_volmax`) in `scripts/qa_checks.py` and validates against outlier-screened QField observations (`hmin=0.15`, `max_valid_depth_m=8.0` in `scripts/validate_against_survey.py`).
 
 ---
 
@@ -141,8 +161,10 @@ To eliminate sub-sensor discretization artifacts and bilinear edge-NaN dropouts 
 sumbar_flood_hazard/
 ├── bin/                                      # Native Windows 64-bit SFINCS v2.4.0 Galibier & DLLs
 ├── configs/
-│   ├── sfincs_standalone_build.yml           # Standard 40 m flux / 10 m subgrid (silted rivers)
-│   └── sfincs_standalone_build_80m_fast.yml  # High-speed 80 m flux / 10 m subgrid
+│   ├── sfincs_standalone_build.yml                   # Per-DAS 40 m flux / 10 m subgrid (urban priority)
+│   ├── sfincs_standalone_build_80m_fast.yml          # Per-DAS 80 m flux / 10 m subgrid (Kabupaten default)
+│   ├── sfincs_standalone_build_sumbar_provincial.yml # Provincial 240 m flux / 30 m subgrid (8–16 GB RAM)
+│   └── sfincs_standalone_build_sumbar_120m.yml       # Provincial 120 m flux / 30 m subgrid (16–32 GB RAM)
 ├── data_raw/                                 # Native source datasets (FABDEM30m_Sumbar.tif, RBI, Kementan)
 ├── data/                                     # Analysis-ready rasters & vectors (Auto-UTM; EPSG:32747 in Sumbar)
 │   ├── cn_amc2_100m.tif & cn_amc3_100m.tif   # USDA-NRCS Curve Number rasters (AMC-II & AMC-III for CNB)
@@ -151,12 +173,13 @@ sumbar_flood_hazard/
 │   ├── rivers.gpkg & rivers_ar.gpkg          # BIG RBI river centerlines & river width polygons
 │   ├── lake.gpkg                             # Permanent waterbody masks (excluded from flood hazard)
 │   ├── das_clusters/sumbar_das_cluster.gpkg  # 17 watershed cluster boundaries
-│   └── rainfall/                             # Hourly design storm NetCDFs (RP2–RP100)
+│   ├── rainfall/                             # Hourly design storms (RP2–RP100) & event NetCDFs (senyar2025)
+│   └── rainfall_Senyar/                      # Cyclone Senyar (Nov 2025) GPM IMERG V07 + BMKG fusion workspace
 ├── lookup_tables/
 │   ├── national_rbi_lookup.csv               # Canonical 15-class Indonesian BIG RBI Manning & CN table
 │   ├── manning_lookup.csv                    # RBI integer class -> Manning's n
 │   └── soil_infiltration_lookup.csv          # Soil texture x Land cover -> AMC-III qinf fallback
-├── models_sfincs_standalone/                 # SFINCS base models & RP simulation runs
+├── models_sfincs_standalone/                 # SFINCS base models & RP/event simulation runs
 ├── outputs/                                  # Final hazard deliverables (GeoTIFFs, QMLs & QA JSONs)
 │   └── DAS_106/rp100/
 │       ├── DAS106_RP100_Flood_Depth.tif
@@ -165,9 +188,9 @@ sumbar_flood_hazard/
 │       ├── DAS106_RP100_FloodHazard_Classes.tif (+ .qml)
 │       ├── qa_report.json
 │       └── survey_validation.json
-├── scripts/                                  # Core Python engine, geo_utils, CN generator, QA & storage cleaner
-├── tests/                                    # Automated pytest unit test suite (55 tests)
-├── notebook/master/                          # 00_data_preparation.ipynb & 01_sfincs_flood_hazard_run.ipynb
+├── scripts/                                  # Unified flood_core.py, provincial_domain.py, pipeline, geo_utils, CN & QA
+├── tests/                                    # Automated pytest unit test suite (74 tests incl. unified parity & event forcing)
+├── notebook/master/                          # 00_data_preparation, 00_sanyar_rainfall_data_preparation, 01 (1:50k) & 02 (1:250k)
 ├── data_catalog_sfincs.yml                   # HydroMT 0.10.1 / hydromt_sfincs 1.2.2 data catalog
 ├── pyproject.toml & uv.lock                  # Reproducible Python 3.12 dependency specification
 └── docs/                                     # Engineering documentation
@@ -199,9 +222,13 @@ All C-libraries (`gdal`, `geos`, `proj`, `netcdf4`, `openmp`) are bundled native
 6. **Hawker, L., Uhe, P., Paulo, L., Sosa, J., Savage, J., Sampson, C., & Neal, J. (2022).** *A 30m global map of elevation with forests and buildings removed.* **Environmental Research Letters**, 17(2), 024016. [https://doi.org/10.1088/1748-9326/ac4d4f](https://doi.org/10.1088/1748-9326/ac4d4f)
 7. **USDA Natural Resources Conservation Service (2004).** *National Engineering Handbook (NEH), Part 630: Hydrology, Chapter 10.* USDA-NRCS, Washington, D.C.
 8. **Arsyad, S. (2010).** *Konservasi Tanah dan Air* (Edisi Kedua). IPB Press, Bogor; and **Triatmodjo, B. (2008).** *Hidrologi Terapan.* Beta Offset, Yogyakarta.
-9. **Chow, V. T. (1959).** *Open-Channel Hydraulics.* McGraw-Hill, New York; and **Arcement, G. J., & Schneider, V. R. (1989).** *Guide for Selecting Manning's Roughness Coefficients for Natural Channels and Flood Plains.* USGS Water-Supply Paper 2339. [https://doi.org/10.3133/wsp2339](https://doi.org/10.3133/wsp2339)
+9. **Chow, V. T. (1959).** *Open-Channel Hydraulics.* McGraw-Hill, New York; **Arcement, G. J., & Schneider, V. R. (1989).** *Guide for Selecting Manning's Roughness Coefficients for Natural Channels and Flood Plains.* USGS Water-Supply Paper 2339. [https://doi.org/10.3133/wsp2339](https://doi.org/10.3133/wsp2339); and **Kalyanapu, A. J., Burian, S. J., & McPherson, T. N. (2009).** *Effect of land use-based surface roughness on hydrologic model output.* **Journal of Spatial Hydrology**, 9(2), 51–71.
 10. **Soille, P. (2003).** *Morphological Image Analysis: Principles and Applications* (2nd ed.). Springer. [https://doi.org/10.1007/978-3-662-05088-0](https://doi.org/10.1007/978-3-662-05088-0); and **Borgefors, G. (1986).** *Distance transformations in digital images.* CVGIP, 34(3), 344–371. [https://doi.org/10.1016/S0734-189X(86)80047-0](https://doi.org/10.1016/S0734-189X(86)80047-0)
 11. **Klir, G. J., & Yuan, B. (1995).** *Fuzzy Sets and Fuzzy Logic: Theory and Applications.* Prentice Hall, Upper Saddle River, NJ — *(Fuzzy Large continuous FHI surrogate calibrated to Perka BNPB thresholds)*.
 12. **Wing, O. E. J., et al. (2018).** *Estimates of present and future flood risk in the conterminous United States.* **Environmental Research Letters**, 13(3), 034023; **Sampson, C. C., et al. (2015).** **Water Resources Research**, 51(9), 7358–7381; **Bates, P. D., et al. (2021).** **Water Resources Research**, 57(2), e2020WR028673 — *(Standard `0.15 m` [15 cm] minimum significant flood hazard cutoff)*.
-13. **Neal, J., Schumann, G., & Bates, P. (2012).** **Water Resources Research**, 48(11), W11506; **Schumann, G. J.-P., et al. (2014).** **Journal of Hydrology**, 508, 289–298; **Van Zuidam, R. A. (1985).** *Terrain Analysis and Geomorphologic Mapping* (`>= 8°` hillslope threshold).
-14. **Peraturan Kepala BNPB No. 02 Tahun 2012** (*Pedoman Umum Pengkajian Risiko Bencana*), **Permen PUPR No. 12/PRT/M/2014** (*Sistem Drainase Perkotaan*), **SNI 2415:2016** (*Tata Cara Perhitungan Debit Banjir Rencana*), **SNI 2830:2008**, **SNI 6502.3:2010** (*Peta Rupabumi Skala 1:50.000*), **Peraturan BIG No. 18 Tahun 2021**, and **Pushidrosal TNI AL / BIG SRGI** (*Daftar Pasang Surut Teluk Bayur, Padang*).
+13. **Neal, J., Schumann, G., & Bates, P. (2012).** **Water Resources Research**, 48(11), W11506; **Schumann, G. J.-P., et al. (2014).** **Journal of Hydrology**, 508, 289–298; **Van Zuidam, R. A. (1985).** *Aerial Photo-Interpretation in Terrain Analysis and Geomorphologic Mapping* (`5°/8°/15°` geomorphological slope tiers).
+14. **Peraturan Kepala BNPB No. 02 Tahun 2012** (*Pedoman Umum Pengkajian Risiko Bencana*, 1:50,000 *Kabupaten/Kota* & 1:250,000 Provincial scales), **Permen PUPR No. 12/PRT/M/2014** (*Sistem Drainase Perkotaan*), **SNI 2415:2016** (*Tata Cara Perhitungan Debit Banjir Rencana*), **SNI 2830:2008**, **SNI 6502.3:2010** (*Peta Rupabumi Skala 1:50.000*), **SNI 6502.4:2010** (*Peta Rupabumi Skala 1:250.000*), **Peraturan BIG No. 18 Tahun 2021**, and **Pushidrosal TNI AL / BIG SRGI** (*Daftar Pasang Surut Teluk Bayur, Padang*).
+15. **Huffman, G. J., Stocker, E. F., Bolvin, D. T., Nelkin, E. J., & Tan, J. (2023).** *GPM IMERG Late / Final Precipitation L3 Half Hourly 0.1 degree x 0.1 degree V07* [Data set]. NASA GES DISC. Late Run: [https://doi.org/10.5067/GPM/IMERG/3B-HH-L/07](https://doi.org/10.5067/GPM/IMERG/3B-HH-L/07); Final Run: [https://doi.org/10.5067/GPM/IMERG/3B-HH/07](https://doi.org/10.5067/GPM/IMERG/3B-HH/07) — *(Hourly satellite forcing for Cyclone Senyar Nov 2025 event hindcast).*
+16. **Barnes, S. L. (1964).** *A technique for maximizing details in numerical weather map analysis.* **Journal of Applied Meteorology**, 3(4), 396–409. [https://doi.org/10.1175/1520-0450(1964)003<0396:ATFMDI>2.0.CO;2](https://doi.org/10.1175/1520-0450(1964)003<0396:ATFMDI>2.0.CO;2) — *(Gaussian distance-decay objective analysis for gauge–satellite ratio blending).*
+17. **Vila, D. A., de Goncalves, L. G. G., Toll, D. L., & Rozante, J. R. (2009).** *Statistical evaluation of combined daily gauge observations and rainfall satellite estimates over continental South America.* **Journal of Hydrometeorology**, 10(2), 533–543. [https://doi.org/10.1175/2008JHM1048.1](https://doi.org/10.1175/2008JHM1048.1) — *(Multiplicative ratio satellite–gauge bias merging framework).*
+18. **Funk, C., Peterson, P., Landsfeld, M., Pedreros, D., Verdin, J., Shukla, S., Husak, G., Rowland, J., Harrison, L., Hoell, A., & Michaelsen, J. (2015).** *The climate hazards infrared precipitation with stations—a new environmental record for monitoring extremes.* **Scientific Data**, 2, 150066. [https://doi.org/10.1038/sdata.2015.66](https://doi.org/10.1038/sdata.2015.66) — *(Operational distance-decayed multiplicative ratio blending for extreme precipitation monitoring).*

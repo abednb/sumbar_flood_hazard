@@ -1,0 +1,36 @@
+{
+  "collection": "NASA/GPM_L3/IMERG_V07",
+  "band": "precipitation",
+  "first_granule_index": "20251122000000",
+  "granule_status": "provisional",
+  "start_date_utc": "2025-11-22",
+  "end_date_utc": "2025-11-29",
+  "total_half_hourly_frames": 384,
+  "expected_half_hourly_frames": 384,
+  "daily_frame_counts": {
+    "2025-11-22": 48,
+    "2025-11-23": 48,
+    "2025-11-24": 48,
+    "2025-11-25": 48,
+    "2025-11-26": 48,
+    "2025-11-27": 48,
+    "2025-11-28": 48,
+    "2025-11-29": 48
+  },
+  "grid_shape_time_lat_lon": [
+    192,
+    93,
+    96
+  ],
+  "lat_bounds": [
+    -3.45,
+    5.75
+  ],
+  "lon_bounds": [
+    95.05,
+    104.55
+  ],
+  "max_hourly_mm_hr": 50.525001525878906,
+  "max_event_total_mm": 1687.205078125,
+  "output_nc": "data\\rainfall_Senyar\\intermediate\\gpm_imerg_v07_sumatera_20251122_20251129_utc_hourly.nc"
+}

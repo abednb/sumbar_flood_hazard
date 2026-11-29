@@ -1,0 +1,61 @@
+{
+  "source_file": "data_raw\\rainfall\\SenyarSumatera_siklontop5_harian.xlsx",
+  "units_assumed": "mm/day (24-hour BMKG synoptic daily accumulation; UTC/WIB window to be verified against GPM IMERG)",
+  "data_nature": "Censored extreme-event table (historical Top-10 daily extremes per station; missing dates are NOT zero rainfall)",
+  "date_range_all_sumatera": [
+    "2025-11-23",
+    "2025-11-28"
+  ],
+  "dates_present_sumbar": [
+    "2025-11-23",
+    "2025-11-24",
+    "2025-11-25",
+    "2025-11-27",
+    "2025-11-28"
+  ],
+  "dates_missing_in_sumbar": [
+    "2025-11-26"
+  ],
+  "total_rows_all": 90,
+  "unique_stations_all": 62,
+  "sumbar_rows": 32,
+  "sumbar_unique_stations": 18,
+  "border_buffer_stations_outside_sumbar": [
+    "Muara Soma",
+    "Pargarutan"
+  ],
+  "das_clusters_total": 17,
+  "das_clusters_covered_by_sumbar_gauges": [
+    "101",
+    "102",
+    "104",
+    "107",
+    "110",
+    "111",
+    "112"
+  ],
+  "das_clusters_uncovered": [
+    "103",
+    "105",
+    "106",
+    "109",
+    "113",
+    "114",
+    "DAS_108_A",
+    "DAS_108_B",
+    "DAS_108_C",
+    "DAS_108_D"
+  ],
+  "sumbar_max_daily_mm": 218.5,
+  "sumbar_max_recorded_multiday_mm": 610.0,
+  "known_metadata_issues": [
+    "All Sumatera Utara rows have kabupaten_raw='Kab. Deli Serdang' and null station_id (source spreadsheet bug; coordinates remain valid).",
+    "Censored at rank_desc <= 10 (percentile >= 0.9927); cannot be interpolated standalone across Sumatera Barat."
+  ],
+  "outputs": {
+    "all_daily_csv": "data\\rainfall_Senyar\\gauges\\senyar_bmkg_all_daily.csv",
+    "sumbar_border_daily_csv": "data\\rainfall_Senyar\\gauges\\senyar_bmkg_sumbar_and_border_daily.csv",
+    "all_stations_gpkg": "data\\rainfall_Senyar\\gauges\\senyar_bmkg_stations_all_4326.gpkg",
+    "sumbar_stations_gpkg": "data\\rainfall_Senyar\\gauges\\senyar_bmkg_stations_sumbar_32747.gpkg"
+  }
+}

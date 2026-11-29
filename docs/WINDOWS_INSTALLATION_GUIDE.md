@@ -38,7 +38,9 @@ graph LR
   *(This automatically installs `uv`, provisions isolated **Python 3.12**, installs all geospatial packages in under 60 seconds, and registers the Jupyter kernel).*
 
 ### 5️⃣ Step 5: Open Notebook and Select the Dedicated Kernel
-* Open the master batch notebook in [`notebook/master/01_sfincs_flood_hazard_run.ipynb`](../notebook/master/01_sfincs_flood_hazard_run.ipynb).
+* Choose the master notebook matching your target mapping scale:
+  * **Per-DAS / *Kabupaten* (`1:50,000`, `10 m` output, `1.00 ha` MMU)**: [`notebook/master/01_sfincs_flood_hazard_run.ipynb`](../notebook/master/01_sfincs_flood_hazard_run.ipynb)
+  * **Unified Provincial Sumatera Barat (`1:250,000`, `30 m` output, `1.56 ha` MMU)**: [`notebook/master/02_sfincs_flood_hazard_sumbar_all.ipynb`](../notebook/master/02_sfincs_flood_hazard_sumbar_all.ipynb)
 * In the top-right corner of the notebook editor, click **Select Kernel**:
   * Choose **Python Environments...** $\rightarrow$ select **`.venv`** (`.\.venv\Scripts\python.exe`).
   * *(Or select **Jupyter Kernel...** $\rightarrow$ **`HydroMT-SFINCS`**)*.
@@ -131,13 +133,13 @@ When running [`notebook/master/01_sfincs_flood_hazard_run.ipynb`](../notebook/ma
 * **Cell 2 — Environment & Data Verification**:
   Dynamically binds PROJ/GDAL paths from the active virtual environment and imports `sfincs_standalone_pipeline`.
 * **Cell 3 (Step 1) — Build SFINCS Base Grids**:
-  Extracts a masked **`80 m` V3 default** (or optional `40 m`) computational domain, derives 10 m subgrid tables on-the-fly from native 30 m FABDEM, burns silted rivers enhanced with `rivers_ar.gpkg`, and applies distributed Manning roughness from BIG RBI Land Cover.
+  Extracts a masked **`80 m` V3 default** (or optional `40 m`) computational domain (or `240 m` / `120 m` in `02_sfincs_flood_hazard_sumbar_all.ipynb`), derives sanitized subgrid tables on-the-fly from native 30 m FABDEM, erodes major caldera lake cores (`>= 5 km²`) with `msk=3` shoreline rings, burns silted rivers enhanced with `rivers_ar.gpkg`, injects DEM-directed `msk=3` outflows, and applies distributed Manning roughness from BIG RBI Land Cover.
 * **Cell 4 (Step 2) — Apply Direct Rainfall, CNB & Coastal MHHW Forcing**:
-  Binds 24-hour design storm hyetographs (`rainfall_<rp>.nc`) with dynamic zero-rain recession (`24–48 h`), applies USDA-NRCS `CNB` Curve Number infiltration (`smaxfile`/`sefffile`/`ksfile`), and sets `+0.80 m` coastal MHHW tidal backwater on coastal domains.
+  Binds 24-hour design storm hyetographs (`rainfall_<rp>.nc`) with dynamic zero-rain recession (`24–48 h` per-DAS; `60 h` provincial), applies USDA-NRCS `CNB` Curve Number infiltration (`smaxfile`/`sefffile`/`ksfile`), and sets `+0.80 m` coastal MHHW tidal backwater on coastal domains.
 * **Cell 5 (Step 3) — Run SFINCS Hydrodynamic Simulation Engine**:
   Executes the 2D solver with an interactive terminal progress bar (automatically selecting native `bin/sfincs.exe` or Docker fallback).
-* **Cell 6 (Step 4) — Strict Hydrostatic Post-Processing (15 cm Floor), Subgrid QA & BNPB Classification**:
-  Downscales water surface elevation to 10 m, removes all pixels below **`MIN_FLOOD_DEPTH_M = 0.15 m` (15 cm)** across Depth, FHI, and Classes, applies pure bilinear edge-NaN recovery (`freeboard_m=0.0`, `≤ 80 m`, `bridge_radius=3`) and the **4-connected `30 m × 30 m` floor** (`hole_mmu_ha=1.0`), computes official **Perka BNPB No. 02/2012** classes + continuous **Flood Hazard Index (0 to 1)**, and runs automated subgrid hypsometric QA + QField validation.
+* **Cell 6 (Step 4) — Unified Hydrostatic Post-Processing (15 cm Floor), Scale MMU, Subgrid QA & BNPB Classification**:
+  Runs the memory-safe tiled engine (`flood_core.py`, `< 1.5 GB` RAM) with one-sided cliff-guarded bilinear downscaling (`MAX_WSE_JUMP_M=1.0 m`), removes all pixels below **`MIN_FLOOD_DEPTH_M = 0.15 m` (15 cm)** across Depth, FHI, and Classes, applies pure edge-NaN recovery (`freeboard_m=0.0`, `≤ 80 m`, `bridge_radius=3`), three-tier Van Zuidam slope protection (`5°/8°/15°` protecting RBI rivers), and statutory scale-specific MMU (**`1.00 ha`** @ `1:50,000` per **SNI 6502.3:2010** in `01` vs. **`1.56 ha`** @ `1:250,000` per **SNI 6502.4:2010** in `02`), computes official **Perka BNPB No. 02/2012** classes + continuous **Flood Hazard Index (0 to 1)**, and runs automated subgrid hypsometric QA + QField validation.
 * **Cell 7 (Step 5) — Quick GIS Visualization & QA/QC**:
   Renders a publication-ready 3-panel verification figure (10m Flood Depth, Continuous FHI, and BNPB 3-Class Map).
 * **Cell 8 (Step 6) — Flood Wave Propagation Animation**:
@@ -172,5 +174,6 @@ Open these GeoTIFFs in **QGIS** to inspect inundation boundaries and prepare the
 | **`HydroMT-SFINCS kernel not visible in VS Code`** | VS Code cached previous Python kernels. | Press `Ctrl + Shift + P` $\rightarrow$ select `Developer: Reload Window`. |
 | **`sfincs.exe exited with code 3221225781`** | Missing Microsoft Visual C++ 2015–2022 runtime or Intel Fortran DLLs. | Install [vc_redist.x64.exe](https://aka.ms/vs/17/release/vc_redist.x64.exe) and verify all 9 DLLs remain inside `bin/`. |
 | **`PermissionError: [WinError 5] Access is denied` on `sfincs.exe`** | Windows 11 SmartScreen / Mark-of-the-Web (MOTW) blocking network-copied binary. | Run in PowerShell: `Get-ChildItem -Path .\bin -Recurse \| Unblock-File` (or re-run `.\env\setup_env.ps1`). |
+| **`PermissionError: [WinError 32]` on `hydromt.log`** | Log file still locked by a previous Jupyter kernel session or another open application. | Click **Restart** on the notebook toolbar (or close QGIS/editors locking the model folder), then re-run from Cell 1. |
 | **`ImportError: DLL load failed while importing _gdal`** | PROJ or GDAL library path conflict. | Ensure you are executing from `.venv` (`HydroMT-SFINCS`) and Cell 2 of the notebook was run. |
 | **`Out of Memory / RAM spikes during mesh build`** | High-resolution FABDEM raster tiling during 10m subgrid extraction. | Ensure at least 8 GB of free RAM; close unnecessary browser tabs or background applications. |

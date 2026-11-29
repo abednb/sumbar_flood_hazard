@@ -34,6 +34,14 @@ script_dir = Path(__file__).resolve().parent
 if str(script_dir) not in sys.path:
     sys.path.insert(0, str(script_dir))
 import _env
+from flood_core import (
+    detect_domain_outflows,
+    extract_major_lake_cores_and_masks,
+    fill_coastal_nodata_block,
+    postprocess_sfincs_hazard_unified,
+    refine_flood_depth_tile,
+    sanitize_dem_array,
+)
 from geo_utils import compute_wmo_arf, get_dynamic_recession_hours
 from perka_bnpb_classification import classify_perka_bnpb
 from qa_checks import check_roughness, check_boundaries, check_peak_timing, volume_balance, run_all_qa
@@ -277,15 +285,20 @@ def prepare_cluster_clipped_rasters(
     source_dem: Optional[Path] = None,
     buffer_meters: float = 2000.0,
     chip_res_m: float = 10.0,
+    outlet_gpkg: Optional[Union[str, Path]] = None,
+    dx_m: float = 80.0,
+    lake_gpkg: Optional[Union[str, Path]] = "data/lake.gpkg",
 ) -> Tuple[str, Optional[Path]]:
     """
     Extracts a local windowed chip of the DEM for the specific cluster with metadata caching (Issue M6).
     Supports BOTH pre-projected DEMs AND native 30m geographic (EPSG:4326) FABDEM via on-the-fly
     WarpedVRT windowed reprojection & bilinear resampling to `chip_res_m` in the DAS projected CRS
     (eliminating multi-gigabyte pre-upsampled provincial rasters).
-    Exports the DAS polygon mask ('das_region.gpkg') so setup_mask_active masks out-of-basin cells (msk=0).
+    Exports the active watershed polygon mask ('das_region.gpkg') for setup_mask_active (msk=0 outside
+    domain and strictly inside eroded cores of major lakes >= 5 km² so caldera lakes drain freely).
     Clips and conditions river hydrography with hydraulic geometry (Issue H2).
-    Generates outlet boundary polygon (Issue H3) using lowest-elevation fallback when needed.
+    Generates complete DEM-directed river outflow + lake shoreline boundary polygons (Issue H3)
+    with scale-aware buffers (`>= max(300 m, 1.5 * dx_m)`), identical for per-DAS and provincial domains.
     Builds the per-DAS catalog with native dataset CRSs (portable across all Indonesian UTM zones).
 
     Returns: (catalog_path, outlet_boundary_path)
@@ -301,10 +314,40 @@ def prepare_cluster_clipped_rasters(
         source_dem = find_elevation_dem_path()
 
     active_crs = das_geom.crs
+    das_poly_geom = das_geom.geometry.iloc[0]
 
-    # Save DAS polygon for setup_mask_active (mask: das_region)
+    # Identify major interior permanent lakes (>= 5 km², e.g., Danau Maninjau, Danau Singkarak).
+    # Subtracting strictly-interior eroded lake cores from das_region.gpkg BEFORE `hydromt build`
+    # creates native msk=0 lake cores with 100% synchronized sfincs.ind & sfincs_subgrid.nc,
+    # allowing setup_mask_bounds(btype="outflow") to stamp msk=3 strictly along the interior
+    # shoreline rim inside each permanent lake so caldera basins cannot trap 200 m water towers.
+    resolved_lake_gpkg = (root_dir / lake_gpkg) if (lake_gpkg and not Path(lake_gpkg).is_absolute()) else (Path(lake_gpkg) if lake_gpkg else None)
+    lake_cores_union, lake_outflow_gdf = extract_major_lake_cores_and_masks(
+        domain_geom=das_poly_geom,
+        domain_crs=active_crs,
+        lake_gpkg=resolved_lake_gpkg,
+        dx_m=float(dx_m),
+        min_lake_area_km2=5.0,
+    )
+
+    das_region_gdf = das_geom.copy()
+    if lake_cores_union is not None and not lake_cores_union.is_empty:
+        das_region_gdf["geometry"] = das_region_gdf.geometry.apply(
+            lambda g: g.buffer(0).difference(lake_cores_union).buffer(0)
+        )
+        lake_names = (
+            sorted(set(lake_outflow_gdf["lake_name"].astype(str)))
+            if lake_outflow_gdf is not None and "lake_name" in lake_outflow_gdf.columns
+            else []
+        )
+        print(
+            f"[{das_id}] Carved interior drainage cores (msk=0 core + msk=3 rim) inside "
+            f"{len(lake_outflow_gdf)} major lake(s) >= 5 km²: {lake_names}"
+        )
+
+    # Save active domain polygon for setup_mask_active (mask: das_region)
     das_region_path = chip_dir / "das_region.gpkg"
-    das_geom.to_file(das_region_path, driver="GPKG")
+    das_region_gdf.to_file(das_region_path, driver="GPKG")
 
     minx, miny, maxx, maxy = das_geom.total_bounds
     # Snap bbox to chip_res_m grid for clean alignment
@@ -314,11 +357,11 @@ def prepare_cluster_clipped_rasters(
     snap_maxy = float(np.ceil((maxy + buffer_meters) / chip_res_m) * chip_res_m)
     bbox = (snap_minx, snap_miny, snap_maxx, snap_maxy)
 
-    # 1. DEM Chip Caching (Issue M6)
+    # 1. DEM Chip Caching (Issue M6; v4 uses local-neighbor coastal ocean fill to eliminate coastal -9999 leaks)
     dem_chip_path = chip_dir / "dem_chip.tif"
     meta_json_path = chip_dir / "chip_meta.json"
     source_mtime = os.path.getmtime(source_dem)
-    cache_key = f"v3_vrt_{source_dem.resolve()}_{source_mtime}_{bbox}_{chip_res_m}_{active_crs.to_epsg()}"
+    cache_key = f"v4_vrt_{source_dem.resolve()}_{source_mtime}_{bbox}_{chip_res_m}_{active_crs.to_epsg()}"
     cache_hash = hashlib.sha256(cache_key.encode("utf-8")).hexdigest()
 
     rebuild_chip = True
@@ -341,15 +384,13 @@ def prepare_cluster_clipped_rasters(
             same_crs = (src.crs == active_crs)
             same_res = same_crs and (abs(abs(src.res[0]) - chip_res_m) <= 0.5) and (abs(abs(src.res[1]) - chip_res_m) <= 0.5)
 
-            if same_res:
-                win = rasterio.windows.from_bounds(*bbox, transform=src.transform)
-                data = src.read(window=win, boundless=True, fill_value=np.nan).astype(np.float32)
-                win_transform = src.window_transform(win)
-                dst_crs = src.crs
-            else:
-                # On-the-fly windowed reprojection + bilinear resampling via GDAL WarpedVRT
-                dst_width = int(round((snap_maxx - snap_minx) / chip_res_m))
-                dst_height = int(round((snap_maxy - snap_miny) / chip_res_m))
+            dst_width = int(round((snap_maxx - snap_minx) / chip_res_m))
+            dst_height = int(round((snap_maxy - snap_miny) / chip_res_m))
+            use_windowed_chip = (not same_res) and (dst_width * dst_height > 25_000_000)
+            src_nodata = src.nodata
+
+            if use_windowed_chip:
+                # Memory-safe tiled WarpedVRT streaming for large domains (>25M pixels)
                 win_transform = rasterio.transform.from_bounds(
                     snap_minx, snap_miny, snap_maxx, snap_maxy, dst_width, dst_height
                 )
@@ -362,52 +403,77 @@ def prepare_cluster_clipped_rasters(
                     "resampling": Resampling.bilinear,
                     "nodata": -9999.0,
                 }
-                if src.nodata is not None:
-                    vrt_opts["src_nodata"] = src.nodata
-                with WarpedVRT(src, **vrt_opts) as vrt:
-                    data = vrt.read().astype(np.float32)
-
-            # Distinguish border-connected ocean NoData (fill with 0.0m for coastal msk=2 edges)
-            # from interior highland NoData gaps (preserve as -9999.0 so inland pits are not sunk to sea level).
-            src_nodata = src.nodata
-            invalid_mask = (~np.isfinite(data[0])) | (data[0] > 1e10) | (data[0] < -500.0)
-            if src_nodata is not None and np.isfinite(src_nodata):
-                invalid_mask |= (data[0] == src_nodata)
-
-            if np.any(invalid_mask):
-                labeled_inv, n_inv = ndimage.label(invalid_mask)
-                border_inv = (
-                    set(np.unique(labeled_inv[0, :]))
-                    | set(np.unique(labeled_inv[-1, :]))
-                    | set(np.unique(labeled_inv[:, 0]))
-                    | set(np.unique(labeled_inv[:, -1]))
-                )
-                border_inv.discard(0)
-                is_border_nodata = np.isin(labeled_inv, list(border_inv)) if border_inv else np.zeros_like(invalid_mask)
-                valid_vals = data[0][~invalid_mask]
-                is_coastal_tile = (valid_vals.size > 0) and (float(np.nanpercentile(valid_vals, 1)) < 5.0)
-                if is_coastal_tile:
-                    data[0][is_border_nodata] = 0.0
-                    data[0][invalid_mask & (~is_border_nodata)] = -9999.0
+                if src_nodata is not None:
+                    vrt_opts["src_nodata"] = src_nodata
+                profile = {
+                    "driver": "GTiff",
+                    "dtype": "float32",
+                    "count": 1,
+                    "height": dst_height,
+                    "width": dst_width,
+                    "crs": dst_crs,
+                    "transform": win_transform,
+                    "compress": "lzw",
+                    "tiled": True,
+                    "blockxsize": 256,
+                    "blockysize": 256,
+                    "nodata": -9999.0,
+                    "BIGTIFF": "IF_SAFER",
+                }
+                block_sz = 2048
+                with WarpedVRT(src, **vrt_opts) as vrt, rasterio.open(dem_chip_path, "w", **profile) as dst:
+                    for r0 in range(0, dst_height, block_sz):
+                        h_blk = min(block_sz, dst_height - r0)
+                        for c0 in range(0, dst_width, block_sz):
+                            w_blk = min(block_sz, dst_width - c0)
+                            w_win = rasterio.windows.Window(c0, r0, w_blk, h_blk)
+                            blk = vrt.read(1, window=w_win).astype(np.float32)
+                            blk = fill_coastal_nodata_block(blk, src_nodata=src_nodata)
+                            dst.write(blk, 1, window=w_win)
+            else:
+                if same_res:
+                    win = rasterio.windows.from_bounds(*bbox, transform=src.transform)
+                    data = src.read(window=win, boundless=True, fill_value=np.nan).astype(np.float32)
+                    win_transform = src.window_transform(win)
+                    dst_crs = src.crs
                 else:
-                    data[0][invalid_mask] = -9999.0
+                    # On-the-fly windowed reprojection + bilinear resampling via GDAL WarpedVRT
+                    win_transform = rasterio.transform.from_bounds(
+                        snap_minx, snap_miny, snap_maxx, snap_maxy, dst_width, dst_height
+                    )
+                    dst_crs = active_crs
+                    vrt_opts = {
+                        "crs": dst_crs,
+                        "transform": win_transform,
+                        "width": dst_width,
+                        "height": dst_height,
+                        "resampling": Resampling.bilinear,
+                        "nodata": -9999.0,
+                    }
+                    if src_nodata is not None:
+                        vrt_opts["src_nodata"] = src_nodata
+                    with WarpedVRT(src, **vrt_opts) as vrt:
+                        data = vrt.read().astype(np.float32)
 
-            profile = {
-                "driver": "GTiff",
-                "dtype": "float32",
-                "count": data.shape[0],
-                "height": data.shape[1],
-                "width": data.shape[2],
-                "crs": dst_crs,
-                "transform": win_transform,
-                "compress": "lzw",
-                "tiled": True,
-                "blockxsize": 256,
-                "blockysize": 256,
-                "nodata": -9999.0,
-            }
-            with rasterio.open(dem_chip_path, "w", **profile) as dst:
-                dst.write(data)
+                # Local-neighbor coastal ocean fill (identical algorithm to windowed provincial path!)
+                data[0] = fill_coastal_nodata_block(data[0], src_nodata=src_nodata)
+
+                profile = {
+                    "driver": "GTiff",
+                    "dtype": "float32",
+                    "count": data.shape[0],
+                    "height": data.shape[1],
+                    "width": data.shape[2],
+                    "crs": dst_crs,
+                    "transform": win_transform,
+                    "compress": "lzw",
+                    "tiled": True,
+                    "blockxsize": 256,
+                    "blockysize": 256,
+                    "nodata": -9999.0,
+                }
+                with rasterio.open(dem_chip_path, "w", **profile) as dst:
+                    dst.write(data)
 
         with open(meta_json_path, "w") as mf:
             json.dump({"hash": cache_hash, "source_dem": str(source_dem), "mtime": source_mtime, "bbox": bbox, "chip_res_m": chip_res_m}, mf, indent=2)
@@ -421,37 +487,82 @@ def prepare_cluster_clipped_rasters(
     # 3. Clip and Condition Rivers for Subgrid Burning (Issue H2)
     rivers_chip_path = chip_dir / "rivers.gpkg"
     base_rivers_path = root_dir / "data" / "rivers.gpkg"
+    riv_for_outflows = None
     if base_rivers_path.exists():
         riv_gdf = gpd.read_file(base_rivers_path, bbox=bbox)
         if not riv_gdf.empty:
             riv_conditioned = compute_river_hydraulic_geometry(riv_gdf)
             riv_conditioned.to_file(rivers_chip_path, driver="GPKG")
+            riv_for_outflows = riv_conditioned
         else:
             shutil.copy2(base_rivers_path, rivers_chip_path)
     else:
         rivers_chip_path = base_rivers_path
 
-    # 4. Outlet Boundary Polygon (Issue H3)
+    # 4. Unified Outflow Boundary Polygon (Issue H3 — IDENTICAL for per-DAS & provincial!)
+    # Combines: (a) curated *_outlet.gpkg points, (b) ALL DEM-directed downhill river-perimeter exits,
+    # and (c) major caldera lake interior shoreline rings (>= 5 km²), with scale-aware buffers >= 1.5*dx.
     outlet_poly_path = chip_dir / "outlet_boundary.gpkg"
-    outlet_src_path = root_dir / "data" / "das_clusters" / "individual" / f"{das_id}_outlet.gpkg"
-    has_outlet = False
+    if outlet_gpkg is not None and Path(outlet_gpkg).exists():
+        outlet_src_path = Path(outlet_gpkg)
+    else:
+        outlet_src_path = root_dir / "data" / "das_clusters" / "individual" / f"{das_id}_outlet.gpkg"
 
-    das_poly_geom = das_geom.geometry.iloc[0]
+    curated_outlets_gdf = None
     if outlet_src_path.exists():
         try:
-            gdf_out = gpd.read_file(outlet_src_path).to_crs(active_crs)
-            if not gdf_out.empty:
-                pt = gdf_out.geometry.iloc[0]
-                snapped_pt = das_poly_geom.boundary.interpolate(das_poly_geom.boundary.project(pt))
-                outlet_buf = snapped_pt.buffer(250.0)
-                outlet_gdf = gpd.GeoDataFrame([{"geometry": outlet_buf, "btype": "outflow"}], crs=active_crs)
-                outlet_gdf.to_file(outlet_poly_path, driver="GPKG")
-                has_outlet = True
-                print(f"[{das_id}] Outflow boundary polygon generated at ({snapped_pt.x:.1f}, {snapped_pt.y:.1f})")
+            curated_outlets_gdf = gpd.read_file(outlet_src_path)
         except Exception as e:
-            print(f"[{das_id}] Note: Failed to generate outlet from {outlet_src_path.name}: {e}")
+            print(f"[{das_id}] Note: Could not read curated outlet file {outlet_src_path.name}: {e}")
 
-    # Fallback: pick LOWEST-ELEVATION river-boundary intersection point (never arbitrary first point!)
+    detected_outflows = detect_domain_outflows(
+        domain_geom=das_poly_geom,
+        domain_crs=active_crs,
+        rivers_gdf=riv_for_outflows,
+        dem_path=dem_chip_path,
+        existing_outlets_gdf=curated_outlets_gdf,
+        dx_m=float(dx_m),
+    )
+
+    outflow_buf_r = max(300.0, 1.5 * float(dx_m))
+    buf_rows = []
+    if not detected_outflows.empty:
+        for _, r_out in detected_outflows.iterrows():
+            pt = r_out.geometry
+            if pt is None or pt.is_empty:
+                continue
+            buf_rows.append(
+                {
+                    "geometry": pt.buffer(outflow_buf_r),
+                    "btype": "outflow",
+                    "source": str(r_out.get("source", "river_perimeter")),
+                }
+            )
+
+    n_river_exits = len(buf_rows)
+    n_lake_exits = 0
+    if lake_outflow_gdf is not None and not lake_outflow_gdf.empty:
+        for _, r_lk in lake_outflow_gdf.iterrows():
+            buf_rows.append(
+                {
+                    "geometry": r_lk.geometry,
+                    "btype": "outflow",
+                    "source": f"lake_sink:{r_lk.get('lake_name', 'major_lake')}",
+                }
+            )
+            n_lake_exits += 1
+
+    has_outlet = False
+    if buf_rows:
+        outlet_gdf = gpd.GeoDataFrame(buf_rows, crs=active_crs)
+        outlet_gdf.to_file(outlet_poly_path, driver="GPKG")
+        has_outlet = True
+        print(
+            f"[{das_id}] Outflow boundary generated: {n_river_exits} exterior river/curated exit(s) "
+            f"(buf={outflow_buf_r:.0f}m @ dx={dx_m:.0f}m) + {n_lake_exits} major lake drainage ring(s)"
+        )
+
+    # Fallback: pick LOWEST-ELEVATION river-boundary intersection if zero exits were detected
     if not has_outlet and rivers_chip_path.exists():
         try:
             riv_sub = gpd.read_file(rivers_chip_path).to_crs(active_crs)
@@ -472,10 +583,10 @@ def prepare_cluster_clipped_rasters(
                 with rasterio.open(dem_chip_path) as dsrc:
                     for pt_c, val in zip(cand_pts, dsrc.sample([(p.x, p.y) for p in cand_pts])):
                         z = float(val[0])
-                        if np.isfinite(z) and z > -500.0 and z < best_elev:
+                        if np.isfinite(z) and -500.0 < z < 1e6 and z < best_elev:
                             best_elev = z
                             best_pt = pt_c
-                outlet_buf = best_pt.buffer(250.0)
+                outlet_buf = best_pt.buffer(outflow_buf_r)
                 outlet_gdf = gpd.GeoDataFrame([{"geometry": outlet_buf, "btype": "outflow"}], crs=active_crs)
                 outlet_gdf.to_file(outlet_poly_path, driver="GPKG")
                 has_outlet = True
@@ -592,6 +703,14 @@ rainfall_rp100:
   data_type: RasterDataset
   driver: netcdf
 """
+    senyar_nc = root_dir / "data" / "rainfall" / "rainfall_senyar2025_hourly.nc"
+    if senyar_nc.exists():
+        catalog_content += f"""
+rainfall_senyar2025:
+  path: "{abs_root}/data/rainfall/rainfall_senyar2025_hourly.nc"
+  data_type: RasterDataset
+  driver: netcdf
+"""
     with open(das_catalog_path, "w", encoding="utf-8") as f:
         f.write(catalog_content)
 
@@ -608,9 +727,11 @@ def build_sfincs_standalone(
     force_overwrite: bool = True,
     bws_structures_gpkg: Optional[str] = None,
     bws_gauges_gpkg: Optional[str] = None,
+    outlet_gpkg: Optional[str] = None,
+    chip_res_m: Optional[float] = None,
 ) -> str:
     """
-    Builds the base SFINCS model domain for any specific watershed cluster.
+    Builds the base SFINCS model domain for any specific watershed cluster or unified provincial domain.
     Incorporates subgrid river burning, rigorous boundary conditioning, and build-time QA.
     """
     model_root = Path(output_dir) / das_id
@@ -630,14 +751,40 @@ def build_sfincs_standalone(
     if admin_boundary_gpkg:
         print(f"[{das_id}] Preserving complete hydrological watershed for SFINCS physics (admin clipping reserved for final reporting).")
 
-    temp_das_dir = Path("data/das_clusters/individual")
-    temp_das_dir.mkdir(parents=True, exist_ok=True)
-    temp_das_path = temp_das_dir / f"{das_id}.gpkg"
-    das_geom.to_file(temp_das_path, driver="GPKG")
+    # Auto-infer flux resolution (dx_m) and DEM chip resolution from config (res / nr_subgrid_pixels)
+    res_flux = 80.0
+    try:
+        import yaml
+        if os.path.exists(config_fn):
+            with open(config_fn, "r", encoding="utf-8") as cf:
+                cfg_data = yaml.safe_load(cf) or {}
+            res_flux = float((cfg_data.get("setup_grid_from_region") or {}).get("res", 80.0))
+            nr_sub = int((cfg_data.get("setup_subgrid") or {}).get("nr_subgrid_pixels", 8))
+            if chip_res_m is None and nr_sub > 0:
+                chip_res_m = max(10.0, res_flux / nr_sub)
+    except Exception:
+        pass
+    if chip_res_m is None:
+        chip_res_m = 10.0
+
+    # Keep data/das_clusters/individual clean when input is already a single-domain provincial GPKG
+    if len(das_gdf) == 1 and Path(das_clusters_gpkg).parent.name == "provincial":
+        temp_das_path = Path(das_clusters_gpkg)
+    else:
+        temp_das_dir = Path("data/das_clusters/individual")
+        temp_das_dir.mkdir(parents=True, exist_ok=True)
+        temp_das_path = temp_das_dir / f"{das_id}.gpkg"
+        das_geom.to_file(temp_das_path, driver="GPKG")
 
     # 3. Spatial Data Chipping & Catalog Preparation
-    print(f"[{das_id}] Preparing optimized spatial data chip and catalog...")
-    catalog_to_use, outlet_poly_path = prepare_cluster_clipped_rasters(das_id, das_geom)
+    print(f"[{das_id}] Preparing optimized spatial data chip ({chip_res_m:.0f}m @ dx={res_flux:.0f}m) and catalog...")
+    catalog_to_use, outlet_poly_path = prepare_cluster_clipped_rasters(
+        das_id,
+        das_geom,
+        chip_res_m=chip_res_m,
+        outlet_gpkg=outlet_gpkg,
+        dx_m=res_flux,
+    )
 
     # 4. Build SFINCS model using HydroMT CLI
     hydromt_exe = Path(sys.executable).parent / "hydromt.exe"
@@ -702,6 +849,7 @@ def build_sfincs_standalone(
                 sf.setup_mask_bounds(
                     btype="outflow",
                     include_mask=str(outlet_poly_path),
+                    all_touched=True,
                     reset_bounds=False,
                 )
                 sf.write_grid()
@@ -844,12 +992,14 @@ def prepare_sfincs_direct_rain_forcing(
     rainfall_dir: str = "data/rainfall",
     data_catalog_fn: Optional[str] = None,
     bws_inflow_hydrographs: Optional[str] = None,
-    storm_hours: int = 24,
+    storm_hours: Optional[int] = 24,
     recession_hours: Optional[int] = None,  # Auto-scales by basin area (24h <500km2, 36h 500-1500km2, 48h >1500km2)
-    tref: str = "20240101 000000",
-    tstart: str = "20240101 000000",
+    tref: Optional[str] = "20240101 000000",
+    tstart: Optional[str] = "20240101 000000",
     amc_scale: float = 1.0,                 # Used only if infiltration_mode='qinf'
     infiltration_mode: str = "cnb",         # 'cnb' (USDA-NRCS smax/seff/ks, v2.0 standard) or 'qinf' (legacy constant)
+    amc_condition: Optional[str] = None,    # Optional explicit 'amc2' or 'amc3' override (None = auto by RP/event)
+    ks_recovery_mmhr: float = 0.0,          # CNB recovery hydraulic conductivity [mm/hr] (0.0 for single/continuous storm)
     cn_amc2_tif: str = "data/cn_amc2_100m.tif",
     cn_amc3_tif: str = "data/cn_amc3_100m.tif",
     coastal_mhhw_m: Optional[float] = 0.80, # Coastal MHHW tailwater backwater [m] on msk=2 cells (None/0 disables)
@@ -860,12 +1010,14 @@ def prepare_sfincs_direct_rain_forcing(
     dtout: float = 3600.0,                  # Map output interval in seconds (zsmax unaffected)
 ):
     """
-    Applies direct rainfall NetCDF forcing for each return period design storm (v2.0 National Standard).
+    Applies direct rainfall NetCDF forcing for each return period design storm or named historical
+    event scenario (e.g., 'senyar2025') under the v2.2 National Standard.
     Features:
-      - Dynamic recession duration scaled to active catchment area (24h / 36h / 48h) so large basins drain fully.
+      - Automatic event timeline detection when a named event NetCDF carries real timestamps
+        (e.g., 168-hour Cyclone Senyar 2025-11-22..2025-11-28 UTC) different from default 2024-01-01.
+      - Dynamic recession duration scaled to active catchment area (24h / 36h / 48h / 60h) so large basins drain fully.
       - Explicit zero-rainfall padding up to tstop + volume conservation verification (Issue C2).
-      - Native SFINCS v2.4.0+ CNB infiltration (smax/seff/ks) with return-period-aware antecedent moisture:
-        AMC-II (25% pre-filled) for RP2-RP10 and AMC-III (50% pre-filled) for RP25-RP100.
+      - Native SFINCS v2.4.0+ CNB infiltration (smax/seff/ks) with return-period-aware or explicit antecedent moisture.
       - Coastal MHHW (+0.80m) tailwater forcing via native sfincs.bnd/sfincs.bzs on coastal domains.
       - Optional USWB/WMO Areal Reduction Factor (ARF) for large watersheds (>100 km²).
     """
@@ -881,41 +1033,12 @@ def prepare_sfincs_direct_rain_forcing(
     active_area_km2 = float(np.sum(sf_probe.mask.values > 0) * dx_m * dy_m / 1e6)
 
     eff_recession = get_dynamic_recession_hours(active_area_km2) if recession_hours is None else int(recession_hours)
-    total_hours = storm_hours + eff_recession
-    tstart_dt = pd.to_datetime(tstart, format="%Y%m%d %H%M%S")
-    tstop_dt = tstart_dt + pd.Timedelta(hours=total_hours)
-    tstop_str = tstop_dt.strftime("%Y%m%d %H%M%S")
-
-    print(
-        f"[{das_id}] Active area={active_area_km2:.1f} km² | Timeline: tstart={tstart}, tstop={tstop_str} "
-        f"(Duration: {total_hours}h = {storm_hours}h storm + {eff_recession}h recession)"
-    )
-
-    arf_factor = compute_wmo_arf(active_area_km2, duration_hr=float(storm_hours)) if apply_arf else 1.0
-    if apply_arf and arf_factor < 0.999:
-        print(f"[{das_id}] Applying WMO/USWB Areal Reduction Factor (ARF = {arf_factor:.3f}) for {active_area_km2:.1f} km² catchment.")
 
     for rp in return_periods:
         case_dir = Path(base_model_dir) / f"{das_id}_{rp}"
         print(f"[{das_id}][{rp}] Generating direct rainfall model configuration at {case_dir}...")
 
-        sf = SfincsModel(root=str(base_root), mode="r")
-        sf.read()
-
-        # Simulation time configuration
-        sf.set_config("tref", tref)
-        sf.set_config("tstart", tstart)
-        sf.set_config("tstop", tstop_str)
-
-        # Output intervals & safe numerical speed tuning
-        sf.set_config("dtout", float(dtout))
-        sf.set_config("dtmaxout", float(total_hours * 3600))  # Ensure zsmax covers full run
-        sf.set_config("dtwnd", min(float(sf.config.get("dtwnd", 1800)), 3600.0))
-        sf.set_config("alpha", float(alpha))
-        sf.set_config("huthresh", float(huthresh))
-        sf.set_config("viscosity", int(viscosity))
-
-        # Find rainfall dataset
+        # Find rainfall dataset first so real multi-day historical events auto-configure their timeline
         nc_candidates = [
             Path(rainfall_dir) / f"rainfall_{rp}_hourly.nc",
             Path(rainfall_dir) / f"rainfall_{rp}.nc",
@@ -930,6 +1053,66 @@ def prepare_sfincs_direct_rain_forcing(
             (v for v in ds.data_vars if "time" in ds[v].dims), list(ds.data_vars.keys())[0]
         )
         precip_da = ds[var_name]
+
+        # Resolve simulation timeline: use NetCDF event timestamps automatically if caller kept
+        # synthetic design-storm defaults or passed None, while preserving exact design-storm behavior.
+        nc_times = pd.to_datetime(precip_da["time"].values) if "time" in precip_da.coords else pd.DatetimeIndex([])
+        eff_tstart_str = tstart
+        eff_tref_str = tref
+        eff_storm_hours = storm_hours
+        if len(nc_times) > 0:
+            nc_t0 = nc_times[0]
+            nc_n_hours = int(len(nc_times))
+            if eff_tstart_str is None or eff_tref_str is None or eff_storm_hours is None:
+                eff_tstart_str = nc_t0.strftime("%Y%m%d %H%M%S")
+                eff_tref_str = eff_tstart_str
+                eff_storm_hours = nc_n_hours
+            else:
+                req_t0 = pd.to_datetime(eff_tstart_str, format="%Y%m%d %H%M%S")
+                req_t1 = req_t0 + pd.Timedelta(hours=int(eff_storm_hours))
+                overlap = int(((nc_times >= req_t0) & (nc_times < req_t1)).sum())
+                if overlap == 0 or (nc_n_hours != int(eff_storm_hours) and not str(rp).lower().startswith("rp")):
+                    eff_tstart_str = nc_t0.strftime("%Y%m%d %H%M%S")
+                    eff_tref_str = eff_tstart_str
+                    eff_storm_hours = nc_n_hours
+                    print(
+                        f"  [AUTO-EVENT] Adopted timeline from {nc_path.name}: "
+                        f"tstart={eff_tstart_str}, storm_hours={eff_storm_hours}h"
+                    )
+        else:
+            eff_tstart_str = eff_tstart_str or "20240101 000000"
+            eff_tref_str = eff_tref_str or eff_tstart_str
+            eff_storm_hours = int(eff_storm_hours or 24)
+
+        total_hours = int(eff_storm_hours) + eff_recession
+        tstart_dt = pd.to_datetime(eff_tstart_str, format="%Y%m%d %H%M%S")
+        tstop_dt = tstart_dt + pd.Timedelta(hours=total_hours)
+        tstop_str = tstop_dt.strftime("%Y%m%d %H%M%S")
+
+        print(
+            f"[{das_id}][{rp}] Active area={active_area_km2:.1f} km² | Timeline: tstart={eff_tstart_str}, tstop={tstop_str} "
+            f"(Duration: {total_hours}h = {eff_storm_hours}h storm + {eff_recession}h recession)"
+        )
+
+        arf_factor = compute_wmo_arf(active_area_km2, duration_hr=float(eff_storm_hours)) if apply_arf else 1.0
+        if apply_arf and arf_factor < 0.999:
+            print(f"[{das_id}][{rp}] Applying WMO/USWB Areal Reduction Factor (ARF = {arf_factor:.3f}) for {active_area_km2:.1f} km² catchment.")
+
+        sf = SfincsModel(root=str(base_root), mode="r")
+        sf.read()
+
+        # Simulation time configuration
+        sf.set_config("tref", eff_tref_str)
+        sf.set_config("tstart", eff_tstart_str)
+        sf.set_config("tstop", tstop_str)
+
+        # Output intervals & safe numerical speed tuning
+        sf.set_config("dtout", float(dtout))
+        sf.set_config("dtmaxout", float(total_hours * 3600))  # Ensure zsmax covers full run
+        sf.set_config("dtwnd", min(float(sf.config.get("dtwnd", 1800)), 3600.0))
+        sf.set_config("alpha", float(alpha))
+        sf.set_config("huthresh", float(huthresh))
+        sf.set_config("viscosity", int(viscosity))
 
         # Standardize coordinates & Detect CRS (Issue H4)
         dims = list(precip_da.dims)
@@ -951,12 +1134,16 @@ def prepare_sfincs_direct_rain_forcing(
             if not (rain_minlon <= m_minlon and rain_maxlon >= m_maxlon and rain_minlat <= m_minlat and rain_maxlat >= m_maxlat):
                 print(f"[WARNING] Rainfall bounding box [{rain_minlon:.2f}, {rain_minlat:.2f}, {rain_maxlon:.2f}, {rain_maxlat:.2f}] does not fully contain model domain [{m_minlon:.2f}, {m_minlat:.2f}, {m_maxlon:.2f}, {m_maxlat:.2f}]!")
 
-        # Reproject to SFINCS computational grid
-        precip_reprojected = precip_da.raster.reproject_like(sf.grid, method="nearest")
+        # Cast to float32 before reprojection to halve disk & RAM footprint (SFINCS reads float32 internally)
+        src_crs = precip_da.raster.crs
+        precip_da = precip_da.astype(np.float32)
 
-        # QA Check on active cells (Issue H4)
+        # QA Check on active cells using 2D storm-total reprojection (~12 MB instead of multi-GB 3D stack)
         active_mask = (sf.mask.values > 0)
-        event_total_arr = precip_reprojected.sum(dim="time").values
+        storm_sum_src = precip_da.sum(dim="time", skipna=False).astype(np.float32)
+        if src_crs is not None:
+            storm_sum_src.raster.set_crs(src_crs)
+        event_total_arr = storm_sum_src.raster.reproject_like(sf.grid, method="nearest").values
         active_event_totals = event_total_arr[active_mask]
         nan_count = int(np.isnan(active_event_totals).sum())
         if nan_count > 0:
@@ -967,15 +1154,22 @@ def prepare_sfincs_direct_rain_forcing(
         if zero_rain_pct > 0.5:
             print(f"[WARNING] {zero_rain_pct:.2f}% of active catchment cells receive zero rainfall.")
 
-        precip_clean = precip_reprojected.fillna(0.0) * arf_factor
+        design_depth_mm = float(np.nan_to_num(event_total_arr, nan=0.0).mean() * float(arf_factor))
 
-        # Pad rainfall series with zero-intensity timesteps up to tstop (Issue C2)
+        # Pad zero-intensity recession timesteps on the compact coarse source grid BEFORE reprojecting
+        # onto the SFINCS grid so peak RAM stays 1x float32 (preventing OOM on 228-hour provincial runs).
         time_coords = pd.date_range(start=tstart_dt, periods=total_hours + 1, freq="1h")
-        precip_padded = precip_clean.reindex(time=time_coords, fill_value=0.0)
+        precip_src_padded = (
+            precip_da.fillna(np.float32(0.0)) * np.float32(arf_factor)
+        ).reindex(time=time_coords, fill_value=np.float32(0.0)).astype(np.float32)
+        if src_crs is not None:
+            precip_src_padded.raster.set_crs(src_crs)
+
+        precip_padded = precip_src_padded.raster.reproject_like(sf.grid, method="nearest").astype(np.float32)
+        np.nan_to_num(precip_padded.values, nan=0.0, copy=False)
 
         # Volume Conservation QA Check (Issue C2)
-        design_depth_mm = float(precip_clean.sum(dim="time").mean().values)
-        integrated_padded_depth_mm = float(precip_padded.sum(dim="time").mean().values)
+        integrated_padded_depth_mm = float(precip_padded.sum(dim="time", dtype=np.float64).mean().values)
         vol_diff_pct = abs(design_depth_mm - integrated_padded_depth_mm) / max(design_depth_mm, 1e-5) * 100.0
         if vol_diff_pct > 1.0:
             raise AssertionError(f"Forcing volume check failed: padded rainfall differs from design depth by {vol_diff_pct:.2f}% (> 1%)!")
@@ -999,12 +1193,19 @@ def prepare_sfincs_direct_rain_forcing(
         # Because cn_amc2_100m.tif (RP2-RP10) and cn_amc3_100m.tif (RP25-RP100, via cn2_to_cn3) ALREADY
         # encode USDA-NRCS NEH Part 630 / SNI 2415:2016 antecedent moisture (AMC-II vs AMC-III),
         # initial_sat_frac=0.0 sets seff = S_max(AMC) exactly ONCE without double-counting saturation.
-        rp_digits = "".join(ch for ch in str(rp) if ch.isdigit())
-        rp_num = int(rp_digits) if rp_digits else 100
-        use_amc3 = rp_num >= 25
+        if amc_condition is not None and str(amc_condition).strip().lower() in {"amc2", "amc-ii", "2"}:
+            use_amc3 = False
+        elif amc_condition is not None and str(amc_condition).strip().lower() in {"amc3", "amc-iii", "3"}:
+            use_amc3 = True
+        else:
+            rp_digits = "".join(ch for ch in str(rp) if ch.isdigit())
+            rp_num = int(rp_digits) if rp_digits else 100
+            use_amc3 = rp_num >= 25
         cn_path = Path(cn_amc3_tif if use_amc3 else cn_amc2_tif)
         if str(infiltration_mode).lower() == "cnb" and cn_path.exists():
-            _apply_cnb_infiltration_to_case(case_dir, sf, cn_path, initial_sat_frac=0.0)
+            _apply_cnb_infiltration_to_case(
+                case_dir, sf, cn_path, initial_sat_frac=0.0, ks_recovery_mmhr=float(ks_recovery_mmhr)
+            )
         else:
             if str(infiltration_mode).lower() == "cnb":
                 print(f"  [NOTE] CN raster {cn_path} not found; retaining constant qinf from base model.")
@@ -1192,31 +1393,31 @@ def refine_flood_hazard_raster(
     depth_tif: str,
     dep_path: Union[str, Path],
     hmin: float = 0.15,
-    island_mmu_px: Optional[int] = None,   # Optional pixel override; defaults to island_mmu_ha (0.09 ha = 30m x 30m)
-    hole_mmu_px: Optional[int] = None,     # Optional pixel override; defaults to hole_mmu_ha (1.0 ha)
-    island_mmu_ha: float = 0.09,           # Resolution-independent 30m x 30m (0.09 ha) minimum flood patch size
-    hole_mmu_ha: float = 1.0,              # Resolution-independent 1.0 ha hydrostatic enclosed void limit
+    island_mmu_px: Optional[int] = None,   # Optional pixel override; defaults to island_mmu_ha (1.00 ha @ 1:50,000)
+    hole_mmu_px: Optional[int] = None,     # Optional pixel override; defaults to hole_mmu_ha (1.00 ha @ 1:50,000)
+    island_mmu_ha: float = 1.0,            # Official 1:50,000 MMU (2x2mm = 1.00 ha; SNI 6502.3:2010 / Peraturan BIG No. 18/2021)
+    hole_mmu_ha: float = 1.0,              # Resolution-independent 1.00 ha hydrostatic enclosed void limit
     min_hole_ha: float = 0.09,             # Resolution-independent 30m x 30m (0.09 ha = 1 FABDEM pixel) sub-DEM pinhole fill
-    bridge_radius: int = 3,    # Circular morphological closing radius (px) across narrow road cuts & bunds
-    smooth_sigma: float = 1.0, # Boundary anti-aliasing sigma (px)
+    bridge_radius: int = 3,    # Circular morphological closing radius (px @ 10m; auto-scaled to physical 30m)
+    smooth_sigma: float = 1.0, # Boundary anti-aliasing sigma (px @ 10m; auto-scaled to physical 10m)
     h_connect: float = 0.15,   # 0.15m core depth threshold for hydraulic connectivity bridging (aligned with hmin)
     freeboard_m: float = 0.0,  # Strict deterministic default = 0.0m (no invented water; use only for explicit DEM uncertainty sensitivity envelopes)
-    max_ext_dist_m: float = 0.0,      # Max outward WSE bilinear edge-NaN recovery distance [m] (default 80.0m = 1x dx in postprocess)
+    max_ext_dist_m: float = 0.0,      # Max outward WSE bilinear edge-NaN recovery distance [m] (default 80.0m in postprocess)
     max_ext_slope_deg: float = 5.0,   # Slope ceiling [deg] if optional uncertainty freeboard sensitivity is enabled
     depth_offset: float = 0.0,
     depth_scale: float = 1.0,
     cosmetic: bool = False,
     out_display_tif: Optional[str] = None,
-    max_slope_deg: Optional[float] = 8.0, # Prunes narrow hillslope sheet noise (>= 8 deg, Van Zuidam 1985) outside RBI rivers
+    max_slope_deg: Optional[float] = 8.0,  # Prunes narrow hillslope sheet noise (>= 8 deg, Van Zuidam 1985) outside RBI rivers
+    steep_cliff_deg: Optional[float] = 15.0, # Prunes unchannelized steep cliff pooling (>= 15 deg, Van Zuidam 1985) outside RBI rivers
+    hillslope_mmu_ha: float = 1.0,         # Removes disconnected < 1.0 ha (1:50k MMU) non-river specks on slopes >= 5 deg
+    hillslope_slope_deg: float = 5.0,      # Slope threshold (deg, Van Zuidam 1985) for disconnected hillslope speckle sieve
     rivers_gpkg: Optional[str] = "data/rivers.gpkg",
 ) -> None:
     """
-    Refines raw downscaled flood depth rasters while strictly respecting hydrostatics (Zs - DEM >= hmin)
-    and enforcing a 4-connected 30m x 30m (0.09 ha, native FABDEM pixel footprint) minimum feature floor.
-
-    When `max_ext_dist_m > 0` with `freeboard_m = 0.0` (Strict Scientific Standard: `max_ext_dist_m <= 1.0 * dx`),
-    purely recovers bilinear edge-NaN dropouts where the simulated water surface strictly exceeds terrain
-    by at least `hmin` (default 0.15m / 15 cm), without adding synthetic water elevation or volume.
+    Refines raw downscaled flood depth rasters using the unified `flood_core.refine_flood_depth_tile`
+    algorithm (strictly respecting hydrostatics Zs - DEM >= hmin and enforcing the 4-connected
+    30m x 30m = 0.09 ha native FABDEM minimum feature floor).
     """
     depth_p = Path(depth_tif)
     # 1. Preserve raw depth raster (Issue M7)
@@ -1229,28 +1430,24 @@ def refine_flood_hazard_raster(
             shutil.copy2(depth_p, legacy_raw)
 
     with rasterio.open(depth_tif) as src_d:
-        raw_depth = src_d.read(1)
+        raw_depth = src_d.read(1).astype(np.float32)
         profile = src_d.profile.copy()
         nodata_d = src_d.nodata
         raster_bounds = src_d.bounds
         raster_crs = src_d.crs
 
-    # Convert resolution-independent hectare MMU targets to pixel counts when pixel overrides are not given
+    if nodata_d is not None and np.isfinite(nodata_d):
+        raw_depth = np.where(raw_depth == nodata_d, np.nan, raw_depth)
+
     px_w = abs(float(profile["transform"][0]))
     px_h = abs(float(profile["transform"][4]))
-    px_area_m2 = max(px_w * px_h, 1.0)
-    if hole_mmu_px is None:
-        hole_mmu_px = int(round((hole_mmu_ha * 10000.0) / px_area_m2)) if hole_mmu_ha > 0 else 0
-    if island_mmu_px is None:
-        island_mmu_px = int(round((island_mmu_ha * 10000.0) / px_area_m2)) if island_mmu_ha > 0 else 0
-    min_hole_px = int(round((min_hole_ha * 10000.0) / px_area_m2)) if min_hole_ha > 0 else 0
 
     with rasterio.open(str(dep_path)) as src_dem:
         dem_nodata = src_dem.nodata
         if src_dem.shape == raw_depth.shape:
-            dem = src_dem.read(1)
+            dem = src_dem.read(1).astype(np.float32)
         else:
-            dem = np.zeros_like(raw_depth, dtype=np.float32)
+            dem = np.full_like(raw_depth, np.nan, dtype=np.float32)
             rasterio.warp.reproject(
                 source=rasterio.band(src_dem, 1),
                 destination=dem,
@@ -1259,405 +1456,29 @@ def refine_flood_hazard_raster(
                 dst_transform=profile["transform"],
                 dst_crs=profile["crs"],
                 resampling=rasterio.warp.Resampling.bilinear,
+                src_nodata=dem_nodata,
+                dst_nodata=np.nan,
             )
 
-    # Clean DEM nodata and non-finite values (Issues M1, C3)
-    if dem_nodata is not None:
-        dem = np.where(dem == dem_nodata, np.nan, dem)
-    dem = np.where((dem > 3.0e38) | (~np.isfinite(dem)), np.nan, dem)
+    dem = sanitize_dem_array(dem, nodata=dem_nodata)
 
-    # Slope calculation for steep unchannelized hillslope noise pruning
-    if max_slope_deg is not None and max_slope_deg > 0:
-        res_x = abs(profile["transform"][0])
-        res_y = abs(profile["transform"][4])
-        gy, gx = np.gradient(dem, res_y, res_x)
-        slope_deg = np.degrees(np.arctan(np.sqrt(gx**2 + gy**2)))
-    else:
-        slope_deg = None
+    rivers_gdf = None
+    need_riv = (max_slope_deg is not None and max_slope_deg > 0) or (steep_cliff_deg is not None and steep_cliff_deg > 0)
+    if need_riv and rivers_gpkg and os.path.exists(rivers_gpkg):
+        try:
+            rivers_gdf = gpd.read_file(rivers_gpkg, bbox=tuple(raster_bounds))
+            if not rivers_gdf.empty and str(rivers_gdf.crs) != str(raster_crs):
+                rivers_gdf = rivers_gdf.to_crs(raster_crs)
+        except Exception:
+            rivers_gdf = None
 
-    # Valid mask for raw wet cells
-    valid_mask = np.isfinite(raw_depth)
-    if nodata_d is not None and np.isfinite(nodata_d):
-        valid_mask &= (raw_depth != nodata_d)
-    raw_wet_mask = valid_mask & (raw_depth >= hmin) & np.isfinite(dem)
-
-    # Prune narrow unchannelized hillslope runoff ribbons (width <= 30m, slope >= max_slope_deg)
-    # while ALWAYS protecting mapped RBI river corridors (flash-flood / banjir bandang channels)
-    if slope_deg is not None:
-        river_corridor_mask = np.zeros_like(raw_wet_mask, dtype=bool)
-        if rivers_gpkg and os.path.exists(rivers_gpkg):
-            try:
-                from rasterio.features import rasterize
-                riv_gdf = gpd.read_file(rivers_gpkg, bbox=tuple(raster_bounds))
-                if not riv_gdf.empty:
-                    if str(riv_gdf.crs) != str(raster_crs):
-                        riv_gdf = riv_gdf.to_crs(raster_crs)
-                    riv_bufs = riv_gdf.geometry.buffer(30.0)
-                    river_corridor_mask = rasterize(
-                        [(g, 1) for g in riv_bufs if g is not None and not g.is_empty],
-                        out_shape=raw_wet_mask.shape,
-                        transform=profile["transform"],
-                        fill=0,
-                        dtype="uint8",
-                    ).astype(bool)
-            except Exception:
-                pass
-        dist_wet = ndimage.distance_transform_edt(raw_wet_mask)
-        steep_gully = raw_wet_mask & (slope_deg >= max_slope_deg) & (dist_wet <= 1.5) & (~river_corridor_mask)
-        raw_wet_mask = raw_wet_mask & (~steep_gully)
-
-    # 0b. Optional Hydrostatically Connected Natural Floodplain Margin (Option B v2.0 Standard)
-    # Recovers bilinear 40m/80m edge-NaN strips where DEM < Zs and adds a conservative, distance-decaying
-    # FABDEM vertical uncertainty margin (+freeboard_m) strictly gated to connected flat floodplains.
-    struct_8 = np.ones((3, 3), dtype=bool)
-    ext_depth_field = None
-    core_wet_mask = raw_wet_mask.copy()
-    if max_ext_dist_m is not None and max_ext_dist_m > 0.0 and np.any(raw_wet_mask):
-        eff_slope = slope_deg
-        if eff_slope is None:
-            gy, gx = np.gradient(dem, px_h, px_w)
-            eff_slope = np.degrees(np.arctan(np.sqrt(gx**2 + gy**2)))
-        zs_core = np.where(raw_wet_mask & np.isfinite(dem), raw_depth + dem, np.nan)
-        dist_to_wet_px, ind_ext = ndimage.distance_transform_edt(
-            np.isnan(zs_core), return_distances=True, return_indices=True
-        )
-        zs_smooth = ndimage.gaussian_filter(zs_core[tuple(ind_ext)], sigma=2.0)
-        dist_to_wet_m = dist_to_wet_px * max(px_w, px_h)
-
-        decay = np.clip(1.0 - (dist_to_wet_m / max(float(max_ext_dist_m), 1.0)), 0.0, 1.0)
-        eff_freeboard = np.where(eff_slope < float(max_ext_slope_deg), max(float(freeboard_m), 0.0) * decay, 0.0)
-        ext_depth_field = (zs_smooth + eff_freeboard) - dem
-
-        slope_strict_lim = float(max_slope_deg) if (max_slope_deg is not None and max_slope_deg > 0) else 8.0
-        allow_ext = (
-            np.isfinite(dem)
-            & (dist_to_wet_m <= float(max_ext_dist_m))
-            & (
-                (((zs_smooth - dem) >= hmin) & (eff_slope < slope_strict_lim))
-                | ((ext_depth_field >= hmin) & (eff_slope < float(max_ext_slope_deg)))
-            )
-        )
-        potential = raw_wet_mask | allow_ext
-        lbl_pot, n_pot = ndimage.label(potential, structure=struct_8)
-        if n_pot > 0:
-            core_labels = np.unique(lbl_pot[raw_wet_mask])
-            core_labels = core_labels[core_labels > 0]
-            seed_wet_mask = np.isin(lbl_pot, core_labels)
-        else:
-            seed_wet_mask = raw_wet_mask.copy()
-    else:
-        seed_wet_mask = raw_wet_mask.copy()
-
-    # 1. Hydraulic Connectivity Filtering & Morphological Closing
-    if bridge_radius > 0:
-        if h_connect > hmin and ext_depth_field is None:
-            labeled_raw, num_features = ndimage.label(seed_wet_mask, structure=struct_8)
-            if num_features > 0:
-                max_depth_per_patch = ndimage.maximum(
-                    np.nan_to_num(raw_depth, nan=0.0), labeled_raw, range(1, num_features + 1)
-                )
-                lookup_max = np.concatenate([[0.0], max_depth_per_patch])
-                patch_max = lookup_max[labeled_raw]
-                bridging_seed_mask = seed_wet_mask & (patch_max >= h_connect)
-            else:
-                bridging_seed_mask = seed_wet_mask.copy()
-        else:
-            bridging_seed_mask = seed_wet_mask.copy()
-
-        y, x = np.ogrid[-bridge_radius:bridge_radius + 1, -bridge_radius:bridge_radius + 1]
-        kernel = (x ** 2 + y ** 2) <= bridge_radius ** 2
-        closed_mask = ndimage.binary_closing(bridging_seed_mask, structure=kernel)
-        closed_mask |= seed_wet_mask
-    else:
-        closed_mask = seed_wet_mask.copy()
-
-    # 2. Size-Limited Enclosed Hole Detection (<= hole_mmu_px, not touching raster border)
-    if hole_mmu_px > 0:
-        dry_mask = ~closed_mask
-        labeled_dry, num_features = ndimage.label(dry_mask, structure=struct_8)
-
-        border_labels = set(np.unique(labeled_dry[0, :])) | \
-                        set(np.unique(labeled_dry[-1, :])) | \
-                        set(np.unique(labeled_dry[:, 0])) | \
-                        set(np.unique(labeled_dry[:, -1]))
-        border_labels.discard(0)
-
-        dry_sizes = ndimage.sum(dry_mask, labeled_dry, range(1, num_features + 1))
-        dry_sizes_lookup = np.concatenate([[0], dry_sizes])
-        patch_sizes = dry_sizes_lookup[labeled_dry]
-
-        is_border_patch = np.isin(labeled_dry, list(border_labels))
-        small_enclosed_holes = (patch_sizes <= hole_mmu_px) & (~is_border_patch) & (labeled_dry > 0)
-        filled_mask = closed_mask | small_enclosed_holes
-    else:
-        filled_mask = closed_mask.copy()
-
-    # 3. Boundary Anti-Aliasing (Signed distance transform)
-    if smooth_sigma > 0:
-        dist_in = ndimage.distance_transform_edt(filled_mask)
-        dist_out = ndimage.distance_transform_edt(~filled_mask)
-        signed_dist = dist_in - dist_out
-        smooth_dist = ndimage.gaussian_filter(signed_dist, sigma=smooth_sigma)
-        smooth_mask = smooth_dist >= 0.0
-    else:
-        smooth_mask = filled_mask.copy()
-
-    # 4. Foreground MMU Sieve (Prune isolated noise patches < island_mmu_px)
-    if island_mmu_px > 0:
-        labeled_wet, num_wet = ndimage.label(smooth_mask, structure=struct_8)
-        wet_sizes = ndimage.sum(smooth_mask, labeled_wet, range(1, num_wet + 1))
-        wet_sizes_lookup = np.concatenate([[0], wet_sizes])
-        wet_patch_sizes = wet_sizes_lookup[labeled_wet]
-        candidate_mask = smooth_mask & (wet_patch_sizes >= island_mmu_px)
-    else:
-        candidate_mask = smooth_mask
-
-    # 5. Strictly Hydrostatic Topographic Depth Reconstruction (Zs - DEM >= hmin)
-    # Cells where terrain is ABOVE the interpolated water level, or where reconstructed depth is
-    # below hmin (default 0.15m / 15 cm minimum flood hazard threshold), remain STRICTLY DRY (NaN)
-    # so shallow pixel noise is never artificially inflated up to hmin!
-    if ext_depth_field is not None:
-        depth_phys = ext_depth_field
-        # Keep true simulated core depth on raw_wet_mask; smooth tapered depth_ext on connected fringe >= hmin
-        physically_submerged = np.isfinite(depth_phys) & (depth_phys >= hmin)
-        final_mask = candidate_mask & np.isfinite(dem) & (core_wet_mask | physically_submerged)
-        depth_reconstructed = np.where(
-            core_wet_mask & final_mask,
-            raw_depth,
-            np.where(final_mask, depth_phys, np.nan),
-        ).astype(np.float32)
-    else:
-        zs = np.where(raw_wet_mask & np.isfinite(dem), raw_depth + dem, np.nan)
-        nan_mask = np.isnan(zs)
-        if np.any(~nan_mask):
-            ind = ndimage.distance_transform_edt(nan_mask, return_distances=False, return_indices=True)
-            zs_infilled = zs[tuple(ind)]
-            depth_phys = zs_infilled - dem
-        else:
-            depth_phys = np.full_like(dem, np.nan)
-
-        physically_submerged = np.isfinite(depth_phys) & (depth_phys >= hmin)
-        final_mask = candidate_mask & np.isfinite(dem) & (raw_wet_mask | physically_submerged)
-        depth_reconstructed = np.where(final_mask, depth_phys, np.nan).astype(np.float32)
-
-    if smooth_sigma > 0:
-        depth_raw_recon = np.where(final_mask, depth_reconstructed, 0.0)
-        weight = final_mask.astype(float)
-        smooth_w = ndimage.gaussian_filter(weight, sigma=smooth_sigma)
-        smooth_d = ndimage.gaussian_filter(depth_raw_recon, sigma=smooth_sigma)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            norm_depth = np.where(final_mask, smooth_d / np.maximum(smooth_w, 1e-5), np.nan).astype(np.float32)
-    else:
-        norm_depth = depth_reconstructed
-
-    # Calibration scaling (default 1.0 / 0.0; discouraged except for explicit sensitivity experiments)
-    calibrated_depth = norm_depth * depth_scale + depth_offset
-    # Strictly remove any pixel below minimum flood disaster depth hmin (never clamp < hmin upward!)
-    final_depth = np.where(
-        final_mask & np.isfinite(calibrated_depth) & (calibrated_depth >= hmin),
-        calibrated_depth,
-        np.nan,
-    ).astype(np.float32)
-
-    # 6. Post-Hydrostatic Sub-DEM Pinhole & Scattered Speckle Cleanup (minimum feature floor: 30m x 30m = 0.09 ha)
-    # Step 5 terrain intersection can punch tiny sub-pixel pinholes (< 30m x 30m, smaller than 1 native FABDEM pixel)
-    # and detach tiny scattered wet fragments along edges. Using 4-connectivity (rook neighbors) eliminates both
-    # isolated specks and thin diagonal single-pixel bridges/pinholes cleanly in QGIS without drowning >= 30x30m hills!
-    struct_4 = ndimage.generate_binary_structure(2, 1)
-    if min_hole_px > 1:
-        wet_now = np.isfinite(final_depth) & (final_depth >= hmin)
-        dry_now = ~wet_now
-        lbl_dry, n_dry = ndimage.label(dry_now, structure=struct_4)
-        if n_dry > 0:
-            b_lbls = (
-                set(np.unique(lbl_dry[0, :]))
-                | set(np.unique(lbl_dry[-1, :]))
-                | set(np.unique(lbl_dry[:, 0]))
-                | set(np.unique(lbl_dry[:, -1]))
-            )
-            b_lbls.discard(0)
-            d_sizes = ndimage.sum(dry_now, lbl_dry, range(1, n_dry + 1))
-            d_lookup = np.concatenate([[0], d_sizes])
-            # Fill strictly sub-sensor pinholes (< min_hole_px, e.g., < 9 px = < 30m x 30m);
-            # features >= 30m x 30m remain strictly dry if DEM >= Zs!
-            sub_dem_pinholes = (
-                (d_lookup[lbl_dry] < min_hole_px)
-                & (~np.isin(lbl_dry, list(b_lbls)))
-                & (lbl_dry > 0)
-            )
-            if np.any(sub_dem_pinholes) and np.any(wet_now):
-                ind_nn = ndimage.distance_transform_edt(~wet_now, return_distances=False, return_indices=True)
-                final_depth = np.where(sub_dem_pinholes, final_depth[tuple(ind_nn)], final_depth).astype(np.float32)
-
-    if island_mmu_px > 0:
-        wet_now = np.isfinite(final_depth) & (final_depth >= hmin)
-        lbl_wet, n_wet = ndimage.label(wet_now, structure=struct_4)
-        if n_wet > 0:
-            w_sizes = ndimage.sum(wet_now, lbl_wet, range(1, n_wet + 1))
-            w_lookup = np.concatenate([[0], w_sizes])
-            keep_wet = wet_now & (w_lookup[lbl_wet] >= island_mmu_px)
-            final_depth = np.where(keep_wet, final_depth, np.nan).astype(np.float32)
-
-    # 7. Write Output GeoTIFF (and optional display raster if cosmetic=True)
-    profile.update(dtype=rasterio.float32, count=1, nodata=np.nan, compress="lzw")
-    res_m = abs(profile["transform"][0])
-    hole_mmu_ha_eff = round((hole_mmu_px * (res_m ** 2)) / 10000.0, 2)
-    min_hole_ha_eff = round((min_hole_px * (res_m ** 2)) / 10000.0, 2)
-
-    target_write_path = depth_tif
-    with rasterio.open(target_write_path, "w", **profile) as dst:
-        dst.write(final_depth, 1)
-        desc = "Refined Physical Flood Depth 10m (Hydrostatically Constrained & 30x30m MMU Filtered)"
-        dst.set_band_description(1, desc)
-        dst.update_tags(
-            hmin=str(hmin),
-            hole_mmu_px=str(hole_mmu_px),
-            island_mmu_px=str(island_mmu_px),
-            min_hole_px=str(min_hole_px),
-            mmu_scale="1:50000",
-            mmu_standard=f"1:50,000 cartographic legibility 2x2mm ({hole_mmu_ha_eff:.2f} ha) & 30m FABDEM floor ({min_hole_ha_eff:.2f} ha); SNI 6502.3:2010 / Peraturan BIG No. 18/2021 sliver cleanup",
-            bridge_radius=str(bridge_radius),
-            smooth_sigma=str(smooth_sigma),
-            h_connect=str(h_connect),
-            freeboard_m=str(freeboard_m),
-            max_ext_dist_m=str(max_ext_dist_m),
-            max_ext_slope_deg=str(max_ext_slope_deg),
-            max_slope_deg=str(max_slope_deg),
-            cosmetic=str(cosmetic),
-            depth_scale=str(depth_scale),
-            depth_offset=str(depth_offset),
-        )
-
-    if cosmetic and out_display_tif and str(out_display_tif) != str(depth_tif):
-        shutil.copy2(depth_tif, out_display_tif)
-
-    print(f"[OK] Refined physical depth written to: {target_write_path} (bridge_radius={bridge_radius}, smooth_sigma={smooth_sigma}, min_feature_px={min_hole_px}/{island_mmu_px}, hole_mmu_px={hole_mmu_px} [{hole_mmu_ha_eff:.2f} ha])")
-
-
-def format_output_cluster_id(das_id: str) -> str:
-    """Format cluster ID for file naming: 'DAS_101' -> 'DAS101', 'DAS_108_A' -> 'DAS108_A'."""
-    clean = str(das_id).strip()
-    if clean.upper().startswith("DAS_"):
-        return "DAS" + clean[4:]
-    elif clean.upper().startswith("DAS"):
-        return clean.upper()
-    return f"DAS{clean}"
-
-
-def format_output_rp(rp: str) -> str:
-    """Format return period for file naming: 'rp100' -> 'RP100', '100' -> 'RP100'."""
-    clean = str(rp).strip()
-    if clean.lower().startswith("rp"):
-        return f"RP{clean[2:]}"
-    return f"RP{clean}"
-
-
-def postprocess_sfincs_hazard(
-    das_id: str,
-    rp: str,
-    base_model_dir: str = "models_sfincs_standalone",
-    output_maps_dir: str = "outputs",
-    das_clusters_gpkg: str = "data/das_clusters/sumbar_das_cluster.gpkg",
-    lake_gpkg: str = "data/lake.gpkg",
-    hmin: float = 0.15,                    # 15 cm minimum flood hazard depth (Wing et al., 2018; Sampson et al., 2015; Bates et al., 2021)
-    reproj_method: str = "bilinear",       # Continuous bilinear water level interpolation (removes stair-step ridges)
-    island_mmu_px: Optional[int] = None,   # Optional pixel override; defaults to island_mmu_ha (0.09 ha = 30m x 30m)
-    hole_mmu_px: Optional[int] = None,     # Optional pixel override; defaults to hole_mmu_ha (1.0 ha)
-    island_mmu_ha: float = 0.09,           # Native 30m x 30m (0.09 ha = 1 FABDEM pixel) minimum flood patch floor (Hawker et al., 2022)
-    hole_mmu_ha: float = 1.0,              # 1.0 ha (2mm x 2mm @ 1:50,000 legibility) hydrostatic enclosed void limit
-    min_hole_ha: float = 0.09,             # Native 30m x 30m (0.09 ha) sub-DEM pinhole fill
-    bridge_radius: int = 3,                # 3 px (30m) circular morphological closing matching Indonesian road/embankment widths (10-30m)
-    smooth_sigma: float = 1.0,             # 1.0 px Euclidean signed-distance boundary anti-aliasing (Borgefors, 1986)
-    h_connect: float = 0.15,               # 0.15m core depth threshold for hydraulic connectivity bridging (aligned with hmin)
-    freeboard_m: float = 0.0,              # Strict deterministic default = 0.0m (no synthetic water elevation added!)
-    max_ext_dist_m: float = 80.0,          # 80m (1.0 x dx) pure bilinear edge-NaN recovery strictly where Zs - DEM >= hmin (40m on 40m grid)
-    max_ext_slope_deg: float = 5.0,        # Slope ceiling [deg] if optional DEM uncertainty freeboard sensitivity is enabled
-    max_slope_deg: Optional[float] = 8.0,  # Prunes narrow hillslope sheet noise (>= 8 deg, Van Zuidam 1985; RBI rivers always protected)
-    depth_offset: float = 0.0,
-    depth_scale: float = 1.0,
-    cosmetic: bool = False,
-    classification_method: str = "depth",
-    low_thresh: float = 0.76,
-    high_thresh: float = 1.50,
-    rivers_gpkg: Optional[str] = "data/rivers.gpkg",
-):
-    """
-    Downscales SFINCS water levels to high-resolution topography,
-    applies physically grounded depth reconstruction,
-    clips strictly to cluster boundary, masks out permanent lake bodies,
-    and classifies flood hazard according to Perka BNPB No. 2/2012.
-    """
-    model_dir = Path(base_model_dir) / f"{das_id}_{rp}"
-    map_nc = model_dir / "sfincs_map.nc"
-    if not map_nc.exists():
-        raise FileNotFoundError(f"Results file {map_nc} not found.")
-
-    sf = SfincsModel(str(model_dir), mode="r")
-    sf.read_results()
-
-    # Peak water surface elevation over full simulation
-    if "timemax" in sf.results["zsmax"].dims:
-        zsmax = sf.results["zsmax"].max(dim="timemax")
-    else:
-        zsmax = sf.results["zsmax"]
-
-    dep_candidates = [
-        model_dir / "subgrid" / "dep_subgrid.tif",
-        Path(base_model_dir) / das_id / "subgrid" / "dep_subgrid.tif",
-        Path("temp/chips") / das_id / "dem_chip.tif",
-        find_elevation_dem_path(),
-    ]
-    dep_path = next((cand for cand in dep_candidates if cand and Path(cand).exists()), None)
-    if not dep_path:
-        raise FileNotFoundError(f"High-resolution topography not found for {das_id}.")
-
-    print(f"[{das_id}][{rp}] Downscaling flood depths with topography: {dep_path.name} (reproj_method={reproj_method})")
-    dep = hydromt.open_raster(str(dep_path.resolve()))
-
-    das_tag = format_output_cluster_id(das_id)
-    rp_tag = format_output_rp(rp)
-    prefix = f"{das_tag}_{rp_tag}"
-
-    out_dir = Path(output_maps_dir) / das_id / rp
-    out_dir.mkdir(parents=True, exist_ok=True)
-    depth_tif = str(out_dir / f"{prefix}_Flood_Depth.tif")
-    raw_depth_tif = str(out_dir / f"{prefix}_Flood_Depth_raw.tif")
-    hazard_tif = str(out_dir / f"{prefix}_FloodHazard_Classes.tif")
-    fhi_tif = str(out_dir / f"{prefix}_FloodHazard_Index.tif")
-    display_tif = str(out_dir / f"{prefix}_Flood_Depth_display.tif") if cosmetic else None
-
-    # Downscale to raw depth
-    utils.downscale_floodmap(
-        zsmax=zsmax,
-        dep=dep,
-        hmin=hmin,
-        reproj_method=reproj_method,
-        floodmap_fn=raw_depth_tif,
-    )
-    shutil.copy2(raw_depth_tif, depth_tif)
-
-    # Clip to catchment boundary
-    if not os.path.exists(das_clusters_gpkg):
-        cand = Path("data/das_clusters/sumbar_das_cluster.gpkg")
-        if cand.exists():
-            das_clusters_gpkg = str(cand)
-
-    das_geom = None
-    if os.path.exists(das_clusters_gpkg):
-        das_gdf = gpd.read_file(das_clusters_gpkg)
-        das_geom, _ = find_cluster_geometry(das_gdf, das_id)
-        if not das_geom.empty:
-            _clip_and_mask_raster(depth_tif, das_geom, lake_gpkg=lake_gpkg)
-
-    # Refine flood depth (Option B natural hydrostatic edge recovery + 4-connected 30m x 30m noise floor)
-    print(
-        f"[{das_id}][{rp}] Refining flood depth raster (reproj={reproj_method}, freeboard={freeboard_m:.2f}m, "
-        f"ext_dist={max_ext_dist_m:.0f}m, bridge_radius={bridge_radius}, min_hole_ha={min_hole_ha}, "
-        f"island_mmu_ha={island_mmu_ha}, hole_mmu_ha={hole_mmu_ha})..."
-    )
-    refine_flood_hazard_raster(
-        depth_tif=depth_tif,
-        dep_path=dep_path,
+    final_depth, meta_px = refine_flood_depth_tile(
+        raw_depth=raw_depth,
+        dem=dem,
+        px_w=px_w,
+        px_h=px_h,
+        transform=profile["transform"],
+        raster_crs=raster_crs,
         hmin=hmin,
         island_mmu_px=island_mmu_px,
         hole_mmu_px=hole_mmu_px,
@@ -1670,65 +1491,156 @@ def postprocess_sfincs_hazard(
         freeboard_m=freeboard_m,
         max_ext_dist_m=max_ext_dist_m,
         max_ext_slope_deg=max_ext_slope_deg,
+        max_slope_deg=max_slope_deg,
+        steep_cliff_deg=steep_cliff_deg,
+        hillslope_mmu_ha=hillslope_mmu_ha,
+        hillslope_slope_deg=hillslope_slope_deg,
+        depth_offset=depth_offset,
+        depth_scale=depth_scale,
+        rivers_gdf=rivers_gdf,
+    )
+
+    eff_hole_mmu_px = meta_px["hole_mmu_px"]
+    eff_island_mmu_px = meta_px["island_mmu_px"]
+    eff_min_hole_px = meta_px["min_hole_px"]
+
+    profile.update(dtype=rasterio.float32, count=1, nodata=np.nan, compress="lzw")
+    res_m = abs(profile["transform"][0])
+    hole_mmu_ha_eff = round((eff_hole_mmu_px * (res_m ** 2)) / 10000.0, 2)
+    min_hole_ha_eff = round((eff_min_hole_px * (res_m ** 2)) / 10000.0, 2)
+
+    target_write_path = depth_tif
+    with rasterio.open(target_write_path, "w", **profile) as dst:
+        dst.write(final_depth, 1)
+        desc = f"Refined Physical Flood Depth {res_m:.0f}m (Unified Hydrostatic v2.1 & 30x30m MMU Filtered)"
+        dst.set_band_description(1, desc)
+        dst.update_tags(
+            hmin=str(hmin),
+            hole_mmu_px=str(eff_hole_mmu_px),
+            island_mmu_px=str(eff_island_mmu_px),
+            min_hole_px=str(eff_min_hole_px),
+            mmu_scale="1:50000",
+            mmu_standard=f"1:50,000 cartographic legibility 2x2mm ({hole_mmu_ha_eff:.2f} ha) & 30m FABDEM floor ({min_hole_ha_eff:.2f} ha); SNI 6502.3:2010 / Peraturan BIG No. 18/2021 sliver cleanup",
+            bridge_radius=str(bridge_radius),
+            smooth_sigma=str(smooth_sigma),
+            h_connect=str(h_connect),
+            freeboard_m=str(freeboard_m),
+            max_ext_dist_m=str(max_ext_dist_m),
+            max_ext_slope_deg=str(max_ext_slope_deg),
+            max_slope_deg=str(max_slope_deg),
+            steep_cliff_deg=str(steep_cliff_deg),
+            cosmetic=str(cosmetic),
+            depth_scale=str(depth_scale),
+            depth_offset=str(depth_offset),
+        )
+
+    if cosmetic and out_display_tif and str(out_display_tif) != str(depth_tif):
+        shutil.copy2(depth_tif, out_display_tif)
+
+    print(f"[OK] Refined physical depth written to: {target_write_path} (bridge_radius={bridge_radius}, smooth_sigma={smooth_sigma}, min_feature_px={eff_min_hole_px}/{eff_island_mmu_px}, hole_mmu_px={eff_hole_mmu_px} [{hole_mmu_ha_eff:.2f} ha])")
+
+
+def format_output_cluster_id(das_id: str) -> str:
+    """Format cluster/domain ID for file naming: 'DAS_101' -> 'DAS101', 'DAS_108_A' -> 'DAS108_A', 'SUMBAR_ALL' -> 'SUMBAR_ALL'."""
+    clean = str(das_id).strip()
+    if clean.upper().startswith("DAS_"):
+        return "DAS" + clean[4:]
+    elif clean.upper().startswith("DAS"):
+        return clean.upper()
+    elif clean and clean[0].isalpha():
+        return clean.upper()
+    return f"DAS{clean}"
+
+
+def format_output_rp(rp: str) -> str:
+    """
+    Format return period or named historical event scenario for file naming:
+      - Return periods: 'rp100' -> 'RP100', '100' -> 'RP100'
+      - Historical event scenarios: 'senyar2025' -> 'SENYAR2025'
+    """
+    clean = str(rp).strip()
+    if clean.lower().startswith("rp"):
+        return f"RP{clean[2:]}"
+    if clean.isdigit():
+        return f"RP{clean}"
+    return clean.upper()
+
+
+def postprocess_sfincs_hazard(
+    das_id: str,
+    rp: str,
+    base_model_dir: str = "models_sfincs_standalone",
+    output_maps_dir: str = "outputs",
+    das_clusters_gpkg: str = "data/das_clusters/sumbar_das_cluster.gpkg",
+    lake_gpkg: str = "data/lake.gpkg",
+    hmin: float = 0.15,                    # 15 cm minimum flood hazard depth (Wing et al., 2018; Sampson et al., 2015; Bates et al., 2021)
+    reproj_method: str = "bilinear",       # Wet-masked, cliff-guarded bilinear water level interpolation
+    max_wse_jump_m: float = 1.0,           # Hydraulic-continuity cliff guard: prevents cross-cliff bilinear averaging
+    island_mmu_px: Optional[int] = None,   # Optional pixel override; defaults to island_mmu_ha (1.00 ha @ 1:50,000)
+    hole_mmu_px: Optional[int] = None,     # Optional pixel override; defaults to hole_mmu_ha (1.00 ha @ 1:50,000)
+    island_mmu_ha: float = 1.0,            # 1:50,000 Kabupaten/Kota MMU: 2mm x 2mm = 1.00 ha (SNI 6502.3:2010; Peraturan BIG No. 18/2021; Perka BNPB No. 02/2012)
+    hole_mmu_ha: float = 1.0,              # 1.00 ha (2mm x 2mm @ 1:50,000 legibility) hydrostatic enclosed void limit
+    min_hole_ha: float = 0.09,             # Native 30m x 30m (0.09 ha) sub-DEM pinhole fill (Hawker et al., 2022)
+    mmu_scale: str = "1:50000",            # Official Kabupaten/Kota disaster hazard scale (Perka BNPB No. 02/2012)
+    bridge_radius: int = 3,                # 3 px (30m) circular morphological closing matching Indonesian road/embankment widths (10-30m)
+    smooth_sigma: float = 1.0,             # 1.0 px (10m) Euclidean signed-distance boundary anti-aliasing (Borgefors, 1986)
+    h_connect: float = 0.15,               # 0.15m core depth threshold for hydraulic connectivity bridging (aligned with hmin)
+    freeboard_m: float = 0.0,              # Strict deterministic default = 0.0m (no synthetic water elevation added!)
+    max_ext_dist_m: float = 80.0,          # 80m pure hydrostatic edge recovery strictly where Zs - DEM >= hmin
+    max_ext_slope_deg: float = 5.0,        # Slope ceiling [deg] if optional DEM uncertainty freeboard sensitivity is enabled
+    max_slope_deg: Optional[float] = 8.0,  # Prunes narrow hillslope sheet noise (>= 8 deg, Van Zuidam 1985; RBI rivers always protected)
+    steep_cliff_deg: Optional[float] = 15.0, # Prunes unchannelized steep cliff pooling (>= 15 deg, Van Zuidam 1985; RBI rivers protected)
+    hillslope_mmu_ha: float = 1.0,         # Removes disconnected < 1.0 ha (1:50k MMU) non-river specks on slopes >= 5 deg
+    hillslope_slope_deg: float = 5.0,      # Slope threshold (deg, Van Zuidam 1985) for disconnected hillslope speckle sieve
+    depth_offset: float = 0.0,
+    depth_scale: float = 1.0,
+    cosmetic: bool = False,
+    classification_method: str = "depth",
+    low_thresh: float = 0.76,
+    high_thresh: float = 1.50,
+    rivers_gpkg: Optional[str] = "data/rivers.gpkg",
+    tile_size: int = 2048,
+):
+    """
+    Downscales SFINCS water levels to high-resolution topography using the EXACT SAME unified
+    engine (`flood_core.postprocess_sfincs_hazard_unified`) shared with the provincial SUMBAR_ALL
+    pipeline. Guarantees algorithmic parity across per-DAS (10 m) and provincial (30 m) products.
+    """
+    return postprocess_sfincs_hazard_unified(
+        das_id=das_id,
+        rp=rp,
+        base_model_dir=base_model_dir,
+        output_maps_dir=output_maps_dir,
+        das_clusters_gpkg=das_clusters_gpkg,
+        lake_gpkg=lake_gpkg,
+        hmin=hmin,
+        reproj_method=reproj_method,
+        max_wse_jump_m=max_wse_jump_m,
+        island_mmu_px=island_mmu_px,
+        hole_mmu_px=hole_mmu_px,
+        island_mmu_ha=island_mmu_ha,
+        hole_mmu_ha=hole_mmu_ha,
+        min_hole_ha=min_hole_ha,
+        mmu_scale=mmu_scale,
+        bridge_radius=bridge_radius,
+        smooth_sigma=smooth_sigma,
+        h_connect=h_connect,
+        freeboard_m=freeboard_m,
+        max_ext_dist_m=max_ext_dist_m,
+        max_ext_slope_deg=max_ext_slope_deg,
+        max_slope_deg=max_slope_deg,
+        steep_cliff_deg=steep_cliff_deg,
+        hillslope_mmu_ha=hillslope_mmu_ha,
+        hillslope_slope_deg=hillslope_slope_deg,
         depth_offset=depth_offset,
         depth_scale=depth_scale,
         cosmetic=cosmetic,
-        out_display_tif=display_tif,
-        max_slope_deg=max_slope_deg,
-        rivers_gpkg=rivers_gpkg,
-    )
-
-    if das_geom is not None and not das_geom.empty:
-        _clip_and_mask_raster(depth_tif, das_geom, lake_gpkg=lake_gpkg)
-        # Re-sieve any tiny detached edge slivers (< island_mmu_ha) sliced by polygon/lake clipping
-        with rasterio.open(depth_tif) as src_c:
-            arr_c = src_c.read(1)
-            prof_c = src_c.profile.copy()
-            tags_c = src_c.tags()
-            px_area = max(abs(float(src_c.transform[0]) * float(src_c.transform[4])), 1.0)
-        eff_island_px = island_mmu_px if island_mmu_px is not None else int(round((island_mmu_ha * 10000.0) / px_area))
-        if eff_island_px > 1:
-            wet_c = np.isfinite(arr_c) & (arr_c >= hmin)
-            struct_4_c = ndimage.generate_binary_structure(2, 1)
-            lbl_c, n_c = ndimage.label(wet_c, structure=struct_4_c)
-            if n_c > 0:
-                sz_c = ndimage.sum(wet_c, lbl_c, range(1, n_c + 1))
-                lkp_c = np.concatenate([[0], sz_c])
-                clean_c = np.where(wet_c & (lkp_c[lbl_c] >= eff_island_px), arr_c, np.nan).astype(np.float32)
-                with rasterio.open(depth_tif, "w", **prof_c) as dst_c:
-                    dst_c.write(clean_c, 1)
-                    if tags_c:
-                        dst_c.update_tags(**tags_c)
-
-    # Classify hazard (Perka BNPB No. 02/2012)
-    print(f"[{das_id}][{rp}] Classifying hazard ({classification_method} mode)...")
-    classify_perka_bnpb(
-        depth_raster=depth_tif,
-        out_path=hazard_tif,
-        out_fhi_path=fhi_tif,
-        hmin=hmin,
+        classification_method=classification_method,
         low_thresh=low_thresh,
         high_thresh=high_thresh,
-        method=classification_method,
+        rivers_gpkg=rivers_gpkg,
+        tile_size=tile_size,
     )
-
-    # Run Automated QA Gates & Survey Validation (Issues H5, C1, C2, H3)
-    qa_report_path = out_dir / "qa_report.json"
-    survey_val_path = out_dir / "survey_validation.json"
-
-    print(f"[{das_id}][{rp}] Generating QA Report...")
-    run_all_qa(model_dir=model_dir, out_json=qa_report_path)
-
-    das_geom_gpkg = f"data/das_clusters/individual/{das_id}.gpkg"
-    validate_flood_map(
-        depth_tif=depth_tif,
-        das_geom_gpkg=(das_geom_gpkg if os.path.exists(das_geom_gpkg) else das_clusters_gpkg),
-        das_id=das_id,
-        hmin=hmin,
-        out_json=str(survey_val_path),
-    )
-
-    print(f"[{das_id}][{rp}] Hazard mapping and validation completed successfully.")
 
 
 def create_sfincs_flood_animation(
@@ -1793,7 +1705,7 @@ def create_sfincs_flood_animation(
     x_min, y_min, x_max, y_max = da_zs.raster.bounds
 
     zs_values = da_zs.values
-    zb = da_zb.values if (da_zb is not None and hasattr(da_zb, "values")) else np.zeros_like(zs_values[0])
+    zb = sanitize_dem_array(da_zb.values) if (da_zb is not None and hasattr(da_zb, "values")) else np.zeros_like(zs_values[0])
 
     # Cluster boundary mask
     if not os.path.exists(das_clusters_gpkg):

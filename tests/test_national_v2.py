@@ -233,5 +233,6 @@ def test_strict_scientific_defaults_no_synthetic_inflation():
     assert pp_sig.parameters["bridge_radius"].default == 3
     assert pp_sig.parameters["hole_mmu_ha"].default == 1.0
     assert pp_sig.parameters["smooth_sigma"].default == 1.0
-    assert pp_sig.parameters["island_mmu_ha"].default == 0.09
+    assert pp_sig.parameters["island_mmu_ha"].default == 1.0
     assert pp_sig.parameters["min_hole_ha"].default == 0.09
+    assert pp_sig.parameters["mmu_scale"].default == "1:50000"
