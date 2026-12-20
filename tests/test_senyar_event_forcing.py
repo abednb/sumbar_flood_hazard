@@ -110,3 +110,62 @@ def test_prepare_sfincs_forcing_auto_detects_senyar_timeline(tmp_path):
         # Mean cumulative rainfall over DAS_106 / DAS_101 should reflect fused Siklon Senyar (~350-900 mm)
         mean_tot = float(arr.sum(axis=0).mean())
         assert 350.0 < mean_tot < 950.0, f"Unexpected {das_id} Senyar mean total: {mean_tot:.1f} mm"
+        assert "netamprfile          = precip_2d.nc" in inp_text
+        assert pds[pvar].dtype == np.float32
+
+
+def test_streamed_precip_matches_hydromt_forcing_and_respects_small_chunks(tmp_path):
+    """
+    Verifies _write_streamed_precip_2d_nc matches standard xarray/hydromt reprojection across
+    multi-chunk streaming and zero-recession padding while avoiding 3D MemoryError spikes.
+    """
+    import rioxarray  # noqa: F401
+    from scripts.sfincs_standalone_pipeline import _write_streamed_precip_2d_nc
+
+    times = pd.date_range("2025-11-22 00:00:00", periods=10, freq="1h")
+    lats = np.linspace(-1.0, -0.5, 6)
+    lons = np.linspace(100.0, 100.5, 6)
+    rng = np.random.default_rng(42)
+    src_data = rng.uniform(0.0, 20.0, size=(10, 6, 6)).astype(np.float32)
+
+    precip_da = xr.DataArray(
+        src_data,
+        coords={"time": times, "lat": lats, "lon": lons},
+        dims=("time", "lat", "lon"),
+        attrs={"units": "mm/hr", "long_name": "Precipitation rate"},
+    )
+    precip_da.raster.set_crs(4326)
+
+    # Target UTM 47S grid (~20x20 -> 400 px -> ~1.6 KB/step; target_chunk_mb=0.004 forces 2-3 step chunks)
+    xs = np.linspace(610000.0, 650000.0, 20)
+    ys = np.linspace(9890000.0, 9940000.0, 20)
+    grid_ds = xr.Dataset(coords={"y": ys, "x": xs})
+    grid_ds.raster.set_crs(32747)
+
+    out_nc = tmp_path / "precip_2d.nc"
+    time_coords = pd.date_range("2025-11-22 00:00:00", periods=15, freq="1h")
+    tref_dt = pd.Timestamp("2025-11-22 00:00:00")
+
+    mean_mm = _write_streamed_precip_2d_nc(
+        precip_nc_path=out_nc,
+        precip_da=precip_da,
+        sf_grid=grid_ds,
+        time_coords=time_coords,
+        tref_dt=tref_dt,
+        arf_factor=0.95,
+        target_chunk_mb=0.004,
+    )
+
+    ref = (
+        precip_da.reindex(time=time_coords, fill_value=0.0).astype(np.float32) * np.float32(0.95)
+    )
+    ref.raster.set_crs(4326)
+    ref_reproj = ref.raster.reproject_like(grid_ds, method="nearest").fillna(0.0).astype(np.float32)
+
+    with xr.open_dataset(out_nc) as ds_out:
+        assert "Precipitation" in ds_out.data_vars
+        assert ds_out["Precipitation"].dtype == np.float32
+        assert ds_out["Precipitation"].shape == (15, 20, 20)
+        assert np.allclose(ds_out["Precipitation"].values, ref_reproj.values, atol=1e-5)
+        assert np.all(ds_out["Precipitation"].values[10:] == 0.0)
+        assert np.isclose(mean_mm, float(ref_reproj.sum(dim="time", dtype=np.float64).mean().values), rtol=1e-5)

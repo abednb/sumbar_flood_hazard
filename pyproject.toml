@@ -29,6 +29,7 @@ dependencies = [
     "requests>=2.32.0",
     "xugrid>=0.14.0",
     "pyflwdir>=0.5.10",
+    "pyarrow>=18.0.0",
 ]
 
 [project.optional-dependencies]

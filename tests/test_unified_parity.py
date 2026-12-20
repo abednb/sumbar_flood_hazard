@@ -227,9 +227,9 @@ def test_algorithmic_parity_10m_vs_30m_defaults_and_outputs():
     Verifies BOTH:
       1. `postprocess_sfincs_hazard` (per-DAS 10 m) and `postprocess_sfincs_hazard_tiled`
          (provincial 30 m) share IDENTICAL default physical & regulatory parameters.
-      2. Applying the unified downscale + refinement + Perka BNPB classification algorithm to
+      2. Applying the unified downscale + refinement + 3-tier flood hazard classification algorithm to
          the EXACT SAME synthetic river floodplain at 10 m vs. 30 m produces closely matching
-         flood extent, depth quantiles (p50, p90, max), FHI, and BNPB hazard class shares.
+         flood extent, depth quantiles (p50, p90, max), FHI, and flood hazard class shares.
     """
     sig_das = inspect.signature(postprocess_sfincs_hazard)
     sig_prov = inspect.signature(postprocess_sfincs_hazard_tiled)
@@ -259,7 +259,7 @@ def test_algorithmic_parity_10m_vs_30m_defaults_and_outputs():
             f"Provincial={sig_prov.parameters[p].default}"
         )
 
-    # 2. Scale-specific official Indonesian cartographic MMU profiles (Perka BNPB 02/2012; SNI 6502.3/6502.4; BIG 18/2021)
+    # 2. Scale-specific official Indonesian cartographic MMU profiles (SNI 6502.3/6502.4; BIG 18/2021)
     assert sig_das.parameters["mmu_scale"].default == "1:50000"
     assert sig_das.parameters["island_mmu_ha"].default == 1.0
     assert sig_das.parameters["hole_mmu_ha"].default == 1.0
@@ -332,7 +332,7 @@ def test_algorithmic_parity_10m_vs_30m_defaults_and_outputs():
     assert m10["min"] >= 0.15 - 1e-5
     assert m30["min"] >= 0.15 - 1e-5
 
-    # Tight parity across extent, depth distribution, FHI, and Perka BNPB class shares!
+    # Tight parity across extent, depth distribution, FHI, and flood hazard class shares!
     assert abs(m10["area_ha"] - m30["area_ha"]) / m10["area_ha"] < 0.08, f"Extent mismatch: 10m={m10['area_ha']:.1f}ha vs 30m={m30['area_ha']:.1f}ha"
     assert abs(m10["p50"] - m30["p50"]) < 0.10, f"Median depth mismatch: 10m={m10['p50']:.2f} vs 30m={m30['p50']:.2f}"
     assert abs(m10["p90"] - m30["p90"]) < 0.10, f"p90 depth mismatch: 10m={m10['p90']:.2f} vs 30m={m30['p90']:.2f}"
@@ -340,7 +340,7 @@ def test_algorithmic_parity_10m_vs_30m_defaults_and_outputs():
     assert abs(m10["fhi_mean"] - m30["fhi_mean"]) < 0.03, f"FHI mean mismatch: 10m={m10['fhi_mean']:.3f} vs 30m={m30['fhi_mean']:.3f}"
     for c in (1, 2, 3):
         assert abs(m10["cls_shares"][c] - m30["cls_shares"][c]) < 0.05, (
-            f"BNPB Class {c} share mismatch: 10m={m10['cls_shares'][c]:.3f} vs 30m={m30['cls_shares'][c]:.3f}"
+            f"Flood Hazard Class {c} share mismatch: 10m={m10['cls_shares'][c]:.3f} vs 30m={m30['cls_shares'][c]:.3f}"
         )
 
 

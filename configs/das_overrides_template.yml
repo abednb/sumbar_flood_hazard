@@ -1,0 +1,38 @@
+# ==============================================================================
+# Per-DAS Numeric Fine-Tuning Overrides Template (Copy for Any Indonesian Province)
+# ==============================================================================
+# Every fine-tuning knob is a direct PHYSICAL NUMBER WITH UNITS (no True/False switches!):
+#   - grid_res_m          : 40 or 80 [m]       (2D computational cell size; output stays 10 m)
+#   - river_depth_trunk_m : 0.80 - 3.00 [m]    (main trunk river bankfull depth)
+#   - river_width_trunk_m : 22.0 - 45.0 [m]    (fallback trunk width; expanded via rivers_ar.gpkg)
+#   - river_manning_n     : 0.028 - 0.045      (river channel friction)
+#   - gorge_breach_max_m  : 0.0 - 10.0 [m]     (max FABDEM canyon/bridge dam breaching; 0 = off)
+#   - coastal_mhhw_m      : 0.00 - 2.50 [m]    (local Pushidrosal MHHW tide; 0.0 = inland basin)
+#   - rainfall_arf        : 0.75 - 1.00        (areal rainfall multiplier; 1.00 = no reduction)
+#   - cn_amc_level        : 1.0 - 3.0          (soil wetness: 2.0 normal, 2.5 wet, 3.0 saturated; null = auto)
+#   - ks_recovery_mmhr    : 0.0 - 2.0 [mm/hr]  (soil infiltration recovery rate)
+#   - max_wse_jump_m      : 0.50 - 1.50 [m]    (10 m downscaling cliff-guard ceiling)
+#
+# Standardized engineering constants (locked nationally — not tuned per DAS):
+#   - recession_hours = 72 h  |  min_flood_depth_m = 0.15 m  |  island_mmu_ha = 1.00 ha
+
+region_name: "Province_Name_Here"
+default_archetype: null   # Optional preset: e.g. "flat_alluvial_peat_delta"
+
+das_overrides:
+  # Example 1: Kalimantan Tengah peatland delta
+  # Kapuas_01:
+  #   archetype: "flat_alluvial_peat_delta"
+  #   river_depth_trunk_m: 3.00
+  #   coastal_mhhw_m: 1.35
+  #   rationale: "Deep lowland trunk conveyance & meso-tidal estuary backwater for Kapuas delta"
+
+  # Example 2: Jawa Barat steep canyon & urban valley
+  # Citarum_Hulu:
+  #   archetype: "large_intermontane_gorge"
+  #   grid_res_m: 40
+  #   river_depth_trunk_m: 2.20
+  #   gorge_breach_max_m: 8.0
+  #   cn_amc_level: 2.5
+  #   rationale: "40m mesh + 8m gorge breaching resolved Bandung Basin backwater"
+  {}

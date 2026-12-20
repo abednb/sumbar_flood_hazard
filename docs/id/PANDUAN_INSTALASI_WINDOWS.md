@@ -43,7 +43,7 @@ graph LR
 
 ### Langkah 5: Buka Notebook dan Pilih Kernel yang Tepat
 * Pilih master notebook yang sesuai dengan skala peta sasaran:
-  * **Per DAS / Kabupaten/Kota (`1:50.000`, output `10 m`, MMU `1,00 ha`):** [`notebook/master/01_sfincs_flood_hazard_run.ipynb`](../../notebook/master/01_sfincs_flood_hazard_run.ipynb)
+  * **Per DAS / Kabupaten/Kota (`1:25.000`, output `10 m`, MMU `1,00 ha`):** [`notebook/master/01_sfincs_flood_hazard_run.ipynb`](../../notebook/master/01_sfincs_flood_hazard_run.ipynb)
   * **Provinsi Sumatera Barat Terpadu (`1:250.000`, output `30 m`, MMU `1,56 ha`):** [`notebook/master/02_sfincs_flood_hazard_sumbar_all.ipynb`](../../notebook/master/02_sfincs_flood_hazard_sumbar_all.ipynb)
 * Pada sudut kanan atas editor notebook, klik tombol **Select Kernel**:
   * Pilih **Python Environments...** -> pilih **`.venv`** (`.\.venv\Scripts\python.exe`).
@@ -136,8 +136,8 @@ Saat menjalankan [`notebook/master/01_sfincs_flood_hazard_run.ipynb`](../../note
 * **Cell 3 / Tahap 1 (Build Base Grid SFINCS):** Membangun *computational domain* terbatasi DAS pada resolusi *default* **80 m** (atau opsi 40 m pada `01`, maupun 240 m / 120 m pada `02_sfincs_flood_hazard_sumbar_all.ipynb`), membentuk tabel *subgrid* tersanitasi secara *on-the-fly* dari FABDEM 30 m asli, memotong inti danau kaldera (`>= 5 km²`) beserta cincin keluaran `msk=3`, melakukan *river burning* dengan dukungan `rivers_ar.gpkg`, menyuntikkan *outflow* sungai berarah DEM (`msk=3`), serta memetakan kekasaran permukaan Manning dari Penutup Lahan RBI BIG.
 * **Cell 4 / Tahap 2 (Direct Rainfall Forcing, Infiltrasi CNB, dan Pasang Surut MHHW):** Menerapkan *design storm hyetograph* 24 jam (`rainfall_<rp>.nc`) beserta periode *recession* nol hujan dinamis (24 hingga 48 jam per DAS; 60 jam untuk domain provinsi), menyuntikkan infiltrasi `CNB` USDA-NRCS (`smaxfile`, `sefffile`, `ksfile` dengan `initial_sat_frac=0.0`), serta menetapkan batas pasang surut pesisir MHHW `+0,80 m` pada DAS pesisir.
 * **Cell 5 / Tahap 3 (Eksekusi SFINCS Hydrodynamic Simulation Engine):** Menjalankan *2D solver* dilengkapi *progress bar* interaktif (memilih otomatis `bin/sfincs.exe` atau *fallback* Docker).
-* **Cell 6 / Tahap 4 (Unified Hydrostatic Post-Processing [Minimum 15 cm], MMU Skala, Subgrid QA, dan Klasifikasi BNPB):** Menjalankan *tiled engine* hemat memori (`flood_core.py`, `< 1,5 GB` RAM) dengan *one-sided cliff-guarded bilinear downscaling* (`MAX_WSE_JUMP_M=1.0 m`), menghapus seluruh *pixel* dengan kedalaman di bawah **ambang minimum `0,15 m` (`15 cm`)** pada raster *Depth*, *Flood Hazard Index*, dan *Classes*, menerapkan pemulihan tepi `edge-NaN` murni (`freeboard_m=0.0`, jarak `<= 80 m`, `bridge_radius=3`), perlindungan lereng 3 tingkat Van Zuidam (`5 derajat`, `8 derajat`, `15 derajat` dengan proteksi sungai RBI), serta profil MMU resmi sesuai skala (**`1,00 ha`** skala 1:50.000 sesuai **SNI 6502.3:2010** pada `01` atau **`1,56 ha`** skala 1:250.000 sesuai **SNI 6502.4:2010** pada `02`), menghitung kelas bahaya resmi **Peraturan Kepala BNPB Nomor 02 Tahun 2012** beserta *continuous FHI surrogate* (0 hingga 1), serta menjalankan audit QA hipsometri *subgrid* dan validasi survei QField.
-* **Cell 7 / Tahap 5 (Visualisasi Peta Hasil dan QA/QC):** Menampilkan gambar verifikasi 3 panel siap publikasi (Peta Kedalaman Genangan 10 m, Indeks Bahaya Kontinu, dan Peta 3 Kelas Bahaya BNPB).
+* **Cell 6 / Tahap 4 (Unified Hydrostatic Post-Processing [Minimum 15 cm], MMU Skala, Subgrid QA, dan Kelas Bahaya Banjir):** Menjalankan *tiled engine* hemat memori (`flood_core.py`, `< 1,5 GB` RAM) dengan *one-sided cliff-guarded bilinear downscaling* (`MAX_WSE_JUMP_M=1.0 m`), menghapus seluruh *pixel* dengan kedalaman di bawah **ambang minimum `0,15 m` (`15 cm`)** pada raster *Depth*, *Flood Hazard Index*, dan *Classes*, menerapkan pemulihan tepi `edge-NaN` murni (`freeboard_m=0.0`, jarak `<= 80 m`, `bridge_radius=3`), perlindungan lereng 3 tingkat Van Zuidam (`5 derajat`, `8 derajat`, `15 derajat` dengan proteksi sungai RBI), serta profil MMU resmi sesuai skala (**`1,00 ha`** mengacu standar MMU 1:50.000 sesuai **SNI 6502.3:2010** untuk *output* 10 m skala `1:25.000` pada `01` atau **`1,56 ha`** skala 1:250.000 sesuai **SNI 6502.4:2010** pada `02`), menghitung 3 **Kelas Bahaya Banjir** beserta *continuous FHI surrogate* (0 hingga 1), serta menjalankan audit QA hipsometri *subgrid* dan validasi survei QField.
+* **Cell 7 / Tahap 5 (Visualisasi Peta Hasil dan QA/QC):** Menampilkan gambar verifikasi 3 panel siap publikasi (Peta Kedalaman Genangan 10 m, Indeks Bahaya Kontinu, dan Peta Kelas Bahaya Banjir).
 * **Cell 8 / Tahap 6 (Animasi Perambatan Gelombang Banjir):** Menyusun dinamika genangan per jam menjadi file animasi GIF (`DASXXX_RPYYY_Flood_Animation.gif`).
 
 ---
@@ -151,7 +151,7 @@ outputs/DAS_104/rp100/
 ├── DAS104_RP100_Flood_Depth.tif          <- Kedalaman genangan maksimum hasil hydrostatic refinement (m)
 ├── DAS104_RP100_Flood_Depth_raw.tif      <- Kedalaman hasil downscaling mentah sebelum penyaringan (m)
 ├── DAS104_RP100_FloodHazard_Index.tif    <- Indeks Bahaya Banjir kontinu Fuzzy Large (0,0 hingga 1,0) + .qml
-├── DAS104_RP100_FloodHazard_Classes.tif  <- Kelas Bahaya Perka BNPB No. 02/2012 (1: Rendah, 2: Sedang, 3: Tinggi) + .qml
+├── DAS104_RP100_FloodHazard_Classes.tif  <- Kelas Bahaya Banjir (1: Rendah, 2: Sedang, 3: Tinggi) + .qml
 ├── qa_report.json                        <- Laporan QA otomatis (roughness, mask/boundary, peak timing, volume)
 └── survey_validation.json                <- Hasil validasi terhadap titik observasi lapangan QField
 ```

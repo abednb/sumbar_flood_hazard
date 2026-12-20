@@ -1,7 +1,7 @@
 """
 test_perka_bnpb_classification.py
 =================================
-Unit tests for Perka BNPB No. 02/2012 classification in both 'depth' and 'fuzzy' modes.
+Unit tests for 3-tier Flood Hazard Classification (Kelas Bahaya Banjir) in both 'depth' and 'fuzzy' modes.
 Verifies exact class threshold boundaries:
 - Low:    hmin <= h < 0.76m
 - Medium: 0.76m <= h <= 1.50m

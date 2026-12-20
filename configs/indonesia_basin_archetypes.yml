@@ -1,0 +1,133 @@
+# ==============================================================================
+# Indonesia National HydroMT-SFINCS Basin Archetypes (100% Numeric Fine-Tuning)
+# ==============================================================================
+# Portable across all 38 Indonesian provinces (Aceh EPSG:32646 to Papua EPSG:32754).
+# Every fine-tuning lever below is a direct PHYSICAL NUMBER WITH UNITS (zero True/False
+# toggles!), making calibration intuitive and auditable for colleagues across Indonesia.
+#
+# ALWAYS-ON ENGINE SAFEGUARDS (automatic, no toggle needed):
+#   - Safe zero-extrapolation river burning (`burn_rivers_safe_into_dem`)
+#   - Auto-UTM zone detection (`EPSG:32646-32754`)
+#   - DEM NoData sanitization, coastal ocean fill, & caldera lake drainage (>= 5 km2)
+#
+# LOCKED NATIONAL ENGINEERING & CARTOGRAPHIC STANDARDS (SNI 6502:2010 & BIG No. 18/2021):
+#   - recession_hours = 72 h  |  min_flood_depth_m = 0.15 m  |  island_mmu_ha = 1.00 ha  |  freeboard_m = 0.00 m
+
+# Backward-compatible named river profile presets (still supported programmatically)
+river_profiles:
+  silted_alluvial:
+    description: "Small-to-medium aggraded/silted Indonesian coastal & foothill rivers (v2.2 baseline)"
+    rivwth_small_m: 8.0
+    rivwth_named_m: 15.0
+    rivwth_trunk_m: 22.0
+    rivwth_poly_max_m: 250.0
+    rivdph_small_m: 0.35
+    rivdph_named_m: 0.55
+    rivdph_trunk_m: 0.80
+    manning_n: 0.045
+    max_gorge_breach_m: 0.0
+
+  incised_trunk:
+    description: "Large intermontane basins (>1,500 km2) & incised mountain gorges"
+    rivwth_small_m: 10.0
+    rivwth_named_m: 20.0
+    rivwth_trunk_m: 35.0
+    rivwth_poly_max_m: 300.0
+    rivdph_small_m: 0.50
+    rivdph_named_m: 1.20
+    rivdph_trunk_m: 2.20
+    manning_n: 0.035
+    max_gorge_breach_m: 8.0
+
+  mega_alluvial:
+    description: "Wide lowland trunk rivers in Kalimantan, East Sumatra & Papua"
+    rivwth_small_m: 12.0
+    rivwth_named_m: 25.0
+    rivwth_trunk_m: 45.0
+    rivwth_poly_max_m: 400.0
+    rivdph_small_m: 0.60
+    rivdph_named_m: 1.50
+    rivdph_trunk_m: 3.00
+    manning_n: 0.032
+    max_gorge_breach_m: 4.0
+
+  urban_channelized:
+    description: "Engineered, dredged, or concrete-lined urban river corridors"
+    rivwth_small_m: 8.0
+    rivwth_named_m: 15.0
+    rivwth_trunk_m: 25.0
+    rivwth_poly_max_m: 250.0
+    rivdph_small_m: 0.60
+    rivdph_named_m: 1.20
+    rivdph_trunk_m: 2.00
+    manning_n: 0.030
+    max_gorge_breach_m: 5.0
+
+# ------------------------------------------------------------------------------
+# FIVE NATIONAL INDONESIAN BASIN ARCHETYPES (ALL NUMERIC PHYSICAL LEVERS)
+# ------------------------------------------------------------------------------
+basin_archetypes:
+  steep_coastal_volcanic:
+    description: "Steep short-to-medium coastal & volcanic basins (West Sumatra coast, Bengkulu, West/South Java, Bali, North Sulawesi)"
+    grid_res_m: 80                # [m] 2D flux cell size (40 or 80; subgrid output stays 10 m)
+    river_depth_trunk_m: 0.80     # [m] Main trunk bankfull depth (secondary/headwater scale automatically)
+    river_width_trunk_m: 22.0     # [m] Fallback trunk width (widened up to 350 m where rivers_ar.gpkg exists)
+    river_manning_n: 0.045        # [s/m^(1/3)] River channel roughness (0.030 clean -> 0.045 vegetated/silted)
+    gorge_breach_max_m: 0.0       # [m] Max canyon/bridge DEM-dam breaching (0.0 = off for flat plains)
+    coastal_mhhw_m: 0.80          # [m MSL] Local high-tide backwater (Pushidrosal / BIG)
+    rainfall_arf: 1.00            # [0.75-1.00] Areal Reduction Factor (1.00 = full rain; <1.0 = point-IDF discount)
+    cn_amc_level: null            # [1.0-3.0] Antecedent soil moisture (null = auto 2.0 RP2-10 / 3.0 RP25-100)
+    ks_recovery_mmhr: 0.0         # [mm/hr] Soil infiltration recovery (0.0 for 24h; 0.5-1.5 for multi-day/karst)
+    max_wse_jump_m: 1.00          # [m] Cliff-guard ceiling during 10 m downscaling (0.50-1.00)
+
+  large_intermontane_gorge:
+    description: "Large inland mountain & canyon-exit basins (Bukit Barisan DAS_103/104/107/110, Bandung/Citarum, Toraja, Papua Highlands)"
+    grid_res_m: 40                # [m] Fine 40 m flux cells resolve narrow mountain canyons
+    river_depth_trunk_m: 2.20     # [m] Deeper incised bedrock/trunk channel conveyance
+    river_width_trunk_m: 35.0     # [m] Wider trunk channel fallback
+    river_manning_n: 0.035        # [s/m^(1/3)] Smoother rock/gravel mountain trunk channel
+    gorge_breach_max_m: 8.0       # [m] Shaves up to 8 m of false 30 m FABDEM gorge/bridge walls
+    coastal_mhhw_m: 0.00          # [m MSL] Pure inland basin (no ocean tide)
+    rainfall_arf: 1.00            # [0.75-1.00] Lower to 0.80-0.90 if forcing >500 km2 basin with point-station IDF
+    cn_amc_level: null            # [1.0-3.0] Lower to 2.0-2.5 if validation shows systematic volume overestimation
+    ks_recovery_mmhr: 0.0         # [mm/hr] Raise to 0.5-1.5 on karst limestone or 5-7 day storms
+    max_wse_jump_m: 0.75          # [m] Tighter cliff guard on steep valley walls
+
+  flat_alluvial_peat_delta:
+    description: "Ultra-flat lowland alluvial, estuary & peatland mega-basins (Riau, Jambi, Sumsel, Kalimantan, South Papua)"
+    grid_res_m: 80                # [m] Fast 80 m grid ideal for vast flat deltas
+    river_depth_trunk_m: 3.00     # [m] Deep wide lowland trunk channels (Kapuas, Mahakam, Musi, Mamberamo)
+    river_width_trunk_m: 45.0     # [m] Fallback trunk width (expanded up to 400 m via rivers_ar.gpkg)
+    river_manning_n: 0.032        # [s/m^(1/3)] Wide deep lowland river channel
+    gorge_breach_max_m: 4.0       # [m] Clears bridge/canopy elevation bumps along flat rivers
+    coastal_mhhw_m: 1.40          # [m MSL] Meso-/macro-tidal estuary (adjust to local Pushidrosal station)
+    rainfall_arf: 1.00            # [0.75-1.00]
+    cn_amc_level: 3.0             # [1.0-3.0] Saturated monsoon peatland / high water table
+    ks_recovery_mmhr: 0.0         # [mm/hr]
+    max_wse_jump_m: 1.00          # [m]
+
+  dense_urban_coastal_polder:
+    description: "Dense metropolitan coastal cities with canals, floodwalls & subsidence (Jakarta, Semarang, Surabaya, Medan, Makassar, Padang)"
+    grid_res_m: 40                # [m] High-resolution urban streets & drainage corridors
+    river_depth_trunk_m: 2.00     # [m] Dredged/channelized urban rivers & flood canals
+    river_width_trunk_m: 25.0     # [m]
+    river_manning_n: 0.030        # [s/m^(1/3)] Concrete/lined urban channel
+    gorge_breach_max_m: 5.0       # [m] Cuts through urban bridges & overpasses in FABDEM
+    coastal_mhhw_m: 0.80          # [m MSL] Adjust to local Pushidrosal MHHW/HAT + subsidence
+    rainfall_arf: 1.00            # [0.75-1.00]
+    cn_amc_level: 3.0             # [1.0-3.0] Wet monsoon urban baseline
+    ks_recovery_mmhr: 0.0         # [mm/hr]
+    max_wse_jump_m: 0.50          # [m] Sharp urban embankment/levee step guard
+
+  small_island_or_semi_arid:
+    description: "Small archipelago islands & drier Eastern Indonesia catchments (Mentawai, Nias, NTB, NTT/Timor, Maluku, Bangka Belitung)"
+    grid_res_m: 80                # [m]
+    river_depth_trunk_m: 0.80     # [m]
+    river_width_trunk_m: 22.0     # [m]
+    river_manning_n: 0.045        # [s/m^(1/3)]
+    gorge_breach_max_m: 2.0       # [m]
+    coastal_mhhw_m: 0.90          # [m MSL] Adjust to local island tidal range
+    rainfall_arf: 1.00            # [0.75-1.00]
+    cn_amc_level: 2.0             # [1.0-3.0] Drier semi-arid antecedent soil (set 3.0 for wet Mentawai)
+    ks_recovery_mmhr: 0.5         # [mm/hr] Permeable coral/karst island infiltration recovery
+    max_wse_jump_m: 1.00          # [m]

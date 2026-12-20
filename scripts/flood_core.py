@@ -8,7 +8,7 @@ post-processing across BOTH:
 
 Guarantees algorithmic parity so provincial (30 m) and per-DAS (10 m) models apply the
 exact same DEM sanitization, boundary drainage, terrain-aware downscaling, hydrostatic
-refinement, minimum flood hazard depth (0.15 m), and Perka BNPB No. 02/2012 classification,
+refinement, minimum flood hazard depth (0.15 m), and 3-tier flood hazard classification,
 differing only in their target spatial raster resolution.
 
 Key scientific safeguards implemented:
@@ -26,7 +26,7 @@ Key scientific safeguards implemented:
    Masks dry/shallow coarse cells (`zsmax - zb < hmin` or `msk != 1`) to NaN before
    reprojection and guards against cross-cliff bilinear averaging (`|zs_bil - zs_nn| > max_wse_jump_m`),
    preserving smooth water surfaces on floodplains while blocking phantom cliff depths.
-4. Resolution-consistent hydrostatic refinement & Perka BNPB classification
+4. Resolution-consistent hydrostatic refinement & flood hazard classification
    (`refine_flood_depth_tile`, `postprocess_sfincs_hazard_unified`):
    Converts all morphological filters, slope pruning, MMU sieves, and edge recovery to
    consistent physical metric units (meters / hectares) with memory-safe tiled halo
@@ -44,6 +44,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 import rasterio
 import rasterio.features
 import rasterio.warp
@@ -85,7 +86,7 @@ MMU_PROFILES: Dict[str, Dict[str, Any]] = {
         "hillslope_mmu_ha": 1.00,   # Isolated non-river hillslope (>= 5 deg) speckle limit
         "min_hole_ha": 0.09,        # 30 m x 30 m = 1 native FABDEM pixel sub-sensor pinhole floor
         "standard": (
-            "Perka BNPB No. 02/2012 (Kabupaten/Kota 1:50,000); "
+            "Kabupaten/Kota 1:50,000 MMU; "
             "SNI 6502.3:2010 & Peraturan BIG No. 18/2021 (2x2mm = 1.00 ha MMU)"
         ),
     },
@@ -95,7 +96,7 @@ MMU_PROFILES: Dict[str, Dict[str, Any]] = {
         "hillslope_mmu_ha": 1.56,   # Isolated non-river hillslope (>= 5 deg) speckle limit
         "min_hole_ha": 0.09,        # 30 m x 30 m = 1 native FABDEM pixel floor
         "standard": (
-            "Perka BNPB No. 02/2012 (Provinsi 1:250,000); "
+            "Provinsi 1:250,000 MMU; "
             "SNI 6502.4:2010 & Peraturan BIG No. 18/2021 (0.5x0.5mm = 1.56 ha digital raster MMU)"
         ),
     },
@@ -165,6 +166,285 @@ def fill_coastal_nodata_block(
     out[is_coastal_nodata] = 0.0
     out[is_inland_nodata] = float(nodata_fill)
     return out
+
+
+# ==============================================================================
+# 1B. SAFE ZERO-EXTRAPOLATION RIVER BURNING & MONOTONIC GORGE BREACHING
+# ==============================================================================
+
+def burn_rivers_safe_into_dem(
+    dem_chip_path: Union[str, Path],
+    rivers_gdf: Optional[gpd.GeoDataFrame],
+    out_burned_dem_path: Union[str, Path],
+    out_river_manning_path: Union[str, Path],
+    max_gorge_breach_m: float = 0.0,
+    min_bed_elev_m: float = -5.0,
+    breach_step_m: float = 20.0,
+    tile_size: int = 2048,
+) -> Dict[str, Any]:
+    """
+    Safely burns conditioned river bathymetry (`rivwth`, `rivdph`) and channel roughness
+    (`manning`) directly onto a projected high-resolution DEM chip (`dem_chip.tif`) using
+    memory-safe tiled rasterization (`tile_size x tile_size`), completely eliminating the
+    `hydromt_sfincs 1.2.2` `burn_river_rect()` linear-extrapolation chasm bug (`-100 m` pits
+    on steep Indonesian slopes).
+
+    When `max_gorge_breach_m > 0.0`, also performs capped monotonic downstream breaching
+    along river centerlines to cut through narrow 30 m FABDEM bridge/canyon-wall dams
+    without ever carving unrealistic tunnels through topographic ridges:
+      - Auto-orients each polyline downhill (`z_upstream >= z_downstream`).
+      - Computes running minimum elevation `z_mono[i] = min_{j<=i}(z_raw[j])`.
+      - Caps breach strictly: `z_breached = max(z_raw - max_gorge_breach_m, z_mono)`.
+      - Strictly enforces physical invariants everywhere:
+          1. `z_burned <= dem` (never raises terrain).
+          2. `dem - z_burned <= rivdph + max_gorge_breach_m` (zero runaway chasms).
+          3. `z_burned >= min_bed_elev_m` on all land pixels (`dem >= 0`).
+          4. Outside buffered river corridors, `z_burned == dem` identically.
+
+    Writes:
+      - `out_burned_dem_path`: Float32 LZW-compressed GeoTIFF (same grid/CRS/nodata as input).
+      - `out_river_manning_path`: Float32 LZW-compressed GeoTIFF (`NaN` outside rivers,
+        channel Manning's `n` inside buffered rivers) for `setup_subgrid.datasets_rgh`.
+    """
+    import shutil
+
+    dem_p = Path(dem_chip_path)
+    out_dem_p = Path(out_burned_dem_path)
+    out_man_p = Path(out_river_manning_path)
+    out_dem_p.parent.mkdir(parents=True, exist_ok=True)
+    out_man_p.parent.mkdir(parents=True, exist_ok=True)
+
+    with rasterio.open(dem_p) as src:
+        profile = src.profile.copy()
+        dem_crs = src.crs
+        dem_bounds = src.bounds
+        dem_nodata = src.nodata
+        height, width = src.height, src.width
+        px_w = abs(float(src.transform.a))
+
+        if rivers_gdf is None or rivers_gdf.empty:
+            shutil.copy2(dem_p, out_dem_p)
+            man_prof = profile.copy()
+            man_prof.update(dtype="float32", count=1, nodata=np.nan, compress="lzw", tiled=True, blockxsize=256, blockysize=256)
+            with rasterio.open(out_man_p, "w", **man_prof) as dst_m:
+                for r0 in range(0, height, tile_size):
+                    h_b = min(tile_size, height - r0)
+                    for c0 in range(0, width, tile_size):
+                        w_b = min(tile_size, width - c0)
+                        dst_m.write(np.full((h_b, w_b), np.nan, dtype=np.float32), 1, window=Window(c0, r0, w_b, h_b))
+            return {"burned_pixels": 0, "breached_segments": 0, "max_carve_m": 0.0}
+
+        riv = rivers_gdf.copy()
+        if dem_crs is not None and riv.crs is not None and str(riv.crs) != str(dem_crs):
+            riv = riv.to_crs(dem_crs)
+
+        # Clip to DEM bounds and explode to clean LineStrings
+        bbox_poly = shapely.box(*dem_bounds)
+        riv = riv[riv.geometry.notna() & (~riv.geometry.is_empty)].copy()
+        riv = riv[riv.intersects(bbox_poly)].copy()
+        if riv.empty:
+            shutil.copy2(dem_p, out_dem_p)
+            man_prof = profile.copy()
+            man_prof.update(dtype="float32", count=1, nodata=np.nan, compress="lzw", tiled=True, blockxsize=256, blockysize=256)
+            with rasterio.open(out_man_p, "w", **man_prof) as dst_m:
+                for r0 in range(0, height, tile_size):
+                    h_b = min(tile_size, height - r0)
+                    for c0 in range(0, width, tile_size):
+                        w_b = min(tile_size, width - c0)
+                        dst_m.write(np.full((h_b, w_b), np.nan, dtype=np.float32), 1, window=Window(c0, r0, w_b, h_b))
+            return {"burned_pixels": 0, "breached_segments": 0, "max_carve_m": 0.0}
+
+        riv = riv.explode(index_parts=False).reset_index(drop=True)
+        riv = riv[riv.geometry.geom_type == "LineString"].copy()
+
+        # Ensure required hydraulic attributes exist
+        riv_w = pd.to_numeric(riv["rivwth"], errors="coerce").fillna(15.0).values if "rivwth" in riv.columns else np.full(len(riv), 15.0)
+        riv_d = pd.to_numeric(riv["rivdph"], errors="coerce").fillna(0.55).values if "rivdph" in riv.columns else np.full(len(riv), 0.55)
+        riv_n = pd.to_numeric(riv["manning"], errors="coerce").fillna(0.045).values if "manning" in riv.columns else np.full(len(riv), 0.045)
+        riv_w = np.clip(riv_w, px_w, 500.0)
+        riv_d = np.clip(riv_d, 0.0, 15.0)
+        riv_n = np.clip(riv_n, 0.015, 0.20)
+
+        # Build buffered river polygons sorted ascending by rivdph (deepest trunk wins on overlap)
+        order_asc = np.argsort(riv_d)
+        riv_polys_d: List[Tuple[Any, float, Tuple[float, float, float, float]]] = []
+        riv_polys_n: List[Tuple[Any, float, Tuple[float, float, float, float]]] = []
+        for idx in order_asc:
+            geom_l = riv.geometry.iloc[idx]
+            if geom_l is None or geom_l.is_empty:
+                continue
+            half_w = max(float(riv_w[idx]) * 0.5, px_w * 0.6)
+            poly = geom_l.buffer(half_w, cap_style=2)
+            if poly is None or poly.is_empty:
+                continue
+            bnds = poly.bounds
+            riv_polys_d.append((poly, float(riv_d[idx]), bnds))
+            riv_polys_n.append((poly, float(riv_n[idx]), bnds))
+
+        # Optional capped monotonic downstream gorge breaching along polylines
+        breach_polys: List[Tuple[Any, float, Tuple[float, float, float, float]]] = []
+        breach_cap = float(max(0.0, max_gorge_breach_m))
+        if breach_cap > 0.0 and len(riv) > 0:
+            step = max(float(breach_step_m), px_w)
+            sample_xy: List[Tuple[float, float]] = []
+            line_slices: List[Tuple[int, int, List[Tuple[float, float]], float, float]] = []
+            for idx in range(len(riv)):
+                line = riv.geometry.iloc[idx]
+                L = float(line.length)
+                if L < step * 2.0:
+                    continue
+                n_pts = max(3, int(math.ceil(L / step)) + 1)
+                dists = np.linspace(0.0, L, n_pts)
+                pts_coords = [(float(p.x), float(p.y)) for p in (line.interpolate(d) for d in dists)]
+                s0 = len(sample_xy)
+                sample_xy.extend(pts_coords)
+                line_slices.append((s0, len(sample_xy), pts_coords, max(float(riv_w[idx]) * 0.5, px_w * 0.6), float(riv_d[idx])))
+
+            if sample_xy:
+                raw_z = np.array([float(v[0]) for v in src.sample(sample_xy)], dtype=np.float32)
+                clean_z = sanitize_dem_array(raw_z, nodata=dem_nodata)
+
+                for s0, s1, pts_coords, half_w, d_val in line_slices:
+                    zs = clean_z[s0:s1]
+                    valid_idx = np.where(np.isfinite(zs))[0]
+                    if len(valid_idx) < 3:
+                        continue
+                    # Fill minor interior NaNs by linear interpolation along the line
+                    if len(valid_idx) < len(zs):
+                        zs = np.interp(np.arange(len(zs)), valid_idx, zs[valid_idx]).astype(np.float32)
+                    # Auto-orient downhill (compare upstream vs downstream end averages)
+                    k_end = min(3, max(1, len(zs) // 4))
+                    if float(np.mean(zs[-k_end:])) > float(np.mean(zs[:k_end])):
+                        zs = zs[::-1]
+                        pts_coords = pts_coords[::-1]
+
+                    z_mono = np.minimum.accumulate(zs)
+                    z_breached = np.maximum(zs - breach_cap, z_mono)
+                    cut = zs - z_breached
+                    if float(np.max(cut)) <= 0.05:
+                        continue
+
+                    # Emit buffered sub-segments ONLY where breaching actually shaves a DEM bump
+                    for i in range(len(zs) - 1):
+                        if cut[i] <= 0.05 and cut[i + 1] <= 0.05:
+                            continue
+                        z_seg_raw = 0.5 * (float(zs[i]) + float(zs[i + 1]))
+                        z_seg_target = 0.5 * (float(z_breached[i]) + float(z_breached[i + 1])) - d_val
+                        if z_seg_raw >= 0.0:
+                            z_seg_target = max(float(min_bed_elev_m), z_seg_target)
+                        seg = shapely.LineString([pts_coords[i], pts_coords[i + 1]]).buffer(half_w, cap_style=1)
+                        if seg is not None and not seg.is_empty:
+                            breach_polys.append((seg, float(z_seg_target), seg.bounds))
+
+                # Sort descending by target bed elevation so lowest valid gorge carve wins
+                breach_polys.sort(key=lambda t: t[1], reverse=True)
+
+        # Tiled writing of burned DEM + river Manning raster
+        dem_out_prof = profile.copy()
+        dem_out_prof.update(dtype="float32", count=1, compress="lzw", tiled=True, blockxsize=256, blockysize=256, BIGTIFF="IF_SAFER")
+        man_out_prof = dem_out_prof.copy()
+        man_out_prof.update(nodata=np.nan)
+
+        burned_pixels = 0
+        max_carve_seen = 0.0
+
+        with rasterio.open(out_dem_p, "w", **dem_out_prof) as dst_d, rasterio.open(out_man_p, "w", **man_out_prof) as dst_m:
+            for r0 in range(0, height, tile_size):
+                h_b = min(tile_size, height - r0)
+                for c0 in range(0, width, tile_size):
+                    w_b = min(tile_size, width - c0)
+                    win = Window(c0, r0, w_b, h_b)
+                    t_tr = src.window_transform(win)
+                    t_bnds = rasterio.windows.bounds(win, src.transform)
+                    bx0, by0, bx1, by1 = t_bnds
+
+                    raw_blk = src.read(1, window=win).astype(np.float32)
+                    clean_blk = sanitize_dem_array(raw_blk, nodata=dem_nodata)
+                    valid_mask = np.isfinite(clean_blk)
+
+                    # Filter overlapping river polygons by fast bbox check
+                    tile_d_shapes = [
+                        (p, d) for p, d, b in riv_polys_d
+                        if not (b[2] < bx0 or b[0] > bx1 or b[3] < by0 or b[1] > by1)
+                    ]
+                    if not tile_d_shapes:
+                        dst_d.write(raw_blk, 1, window=win)
+                        dst_m.write(np.full((h_b, w_b), np.nan, dtype=np.float32), 1, window=win)
+                        continue
+
+                    dph_tile = rasterio.features.rasterize(
+                        tile_d_shapes,
+                        out_shape=(h_b, w_b),
+                        transform=t_tr,
+                        fill=0.0,
+                        dtype="float32",
+                        all_touched=True,
+                    )
+                    tile_n_shapes = [
+                        (p, n) for p, n, b in riv_polys_n
+                        if not (b[2] < bx0 or b[0] > bx1 or b[3] < by0 or b[1] > by1)
+                    ]
+                    man_tile = rasterio.features.rasterize(
+                        tile_n_shapes,
+                        out_shape=(h_b, w_b),
+                        transform=t_tr,
+                        fill=np.nan,
+                        dtype="float32",
+                        all_touched=True,
+                    )
+
+                    in_riv = valid_mask & (dph_tile > 0.0)
+                    burned_blk = clean_blk.copy()
+                    if np.any(in_riv):
+                        base_burn = clean_blk - dph_tile
+                        # Enforce inland sea-floor safety clamp on land pixels (dem >= 0)
+                        base_burn = np.where(clean_blk >= 0.0, np.maximum(float(min_bed_elev_m), base_burn), base_burn)
+                        burned_blk = np.where(in_riv, np.minimum(clean_blk, base_burn), burned_blk)
+
+                        # Apply capped monotonic gorge breaching where active
+                        if breach_polys:
+                            tile_br_shapes = [
+                                (p, zt) for p, zt, b in breach_polys
+                                if not (b[2] < bx0 or b[0] > bx1 or b[3] < by0 or b[1] > by1)
+                            ]
+                            if tile_br_shapes:
+                                br_z = rasterio.features.rasterize(
+                                    tile_br_shapes,
+                                    out_shape=(h_b, w_b),
+                                    transform=t_tr,
+                                    fill=np.nan,
+                                    dtype="float32",
+                                    all_touched=True,
+                                )
+                                has_br = in_riv & np.isfinite(br_z)
+                                if np.any(has_br):
+                                    min_allowed = np.where(
+                                        clean_blk >= 0.0,
+                                        np.maximum(float(min_bed_elev_m), clean_blk - dph_tile - breach_cap),
+                                        clean_blk - dph_tile - breach_cap,
+                                    )
+                                    clamped_br = np.clip(np.minimum(burned_blk, br_z), min_allowed, clean_blk)
+                                    burned_blk = np.where(has_br, clamped_br, burned_blk)
+
+                        carve_diff = np.where(in_riv, clean_blk - burned_blk, 0.0)
+                        burned_pixels += int(np.sum(carve_diff > 1e-4))
+                        tile_max_carve = float(np.max(carve_diff))
+                        if tile_max_carve > max_carve_seen:
+                            max_carve_seen = tile_max_carve
+
+                    # Restore exact original NoData sentinel outside valid cells
+                    out_blk = np.where(valid_mask, burned_blk, raw_blk).astype(np.float32)
+                    man_out = np.where(valid_mask, man_tile, np.nan).astype(np.float32)
+                    dst_d.write(out_blk, 1, window=win)
+                    dst_m.write(man_out, 1, window=win)
+
+    return {
+        "burned_pixels": int(burned_pixels),
+        "breached_segments": int(len(breach_polys)),
+        "max_carve_m": round(float(max_carve_seen), 3),
+        "max_gorge_breach_m": float(breach_cap),
+        "min_bed_elev_m": float(min_bed_elev_m),
+    }
 
 
 # ==============================================================================
@@ -680,7 +960,7 @@ def refine_flood_depth_tile(
     Runs the unified v2.1 strictly hydrostatic refinement algorithm on a single 2D array
     (either a full raster or a halo-padded tile). Every geometric filter is evaluated in
     consistent physical units (meters and hectares) so 10 m per-DAS and 30 m provincial
-    outputs produce consistent extents, depth distributions, and Perka BNPB classes.
+    outputs produce consistent extents, depth distributions, and flood hazard classes.
 
     Returns
     -------
@@ -1025,6 +1305,7 @@ def postprocess_sfincs_hazard_unified(
     high_thresh: float = 1.50,
     rivers_gpkg: Optional[str] = "data/rivers.gpkg",
     tile_size: int = 2048,
+    tuning_meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, str]:
     """
     Unified, memory-safe windowed/tiled post-processing engine used identically by BOTH:
@@ -1036,12 +1317,13 @@ def postprocess_sfincs_hazard_unified(
       2. Cliff-guarded bilinear downscaling onto sanitized subgrid DEM (`dep_subgrid.tif`)
       3. Resolution-consistent hydrostatic refinement with seam-free halo overlap
       4. Strict watershed polygon & permanent lake masking + post-clipping MMU re-sieve
-      5. Perka BNPB No. 02/2012 classification + Continuous Fuzzy Large FHI (+ QGIS `.qml`)
+      5. Flood Hazard Classification (Kelas Bahaya Banjir) + Continuous Fuzzy Large FHI (+ QGIS `.qml`)
       6. Automated QA checks (`qa_report.json`) & QField ground-truth validation (`survey_validation.json`)
     """
     from hydromt_sfincs import SfincsModel
     from sfincs_standalone_pipeline import (
         find_cluster_geometry,
+        find_das_clusters_path,
         find_elevation_dem_path,
         format_output_cluster_id,
         format_output_rp,
@@ -1061,11 +1343,30 @@ def postprocess_sfincs_hazard_unified(
         model_dir / "subgrid" / "dep_subgrid.tif",
         Path(base_model_dir) / das_id / "subgrid" / "dep_subgrid.tif",
         Path("temp/chips") / das_id / "dem_chip.tif",
-        find_elevation_dem_path(),
     ]
     dep_path = next((cand for cand in dep_candidates if cand and Path(cand).exists()), None)
-    if not dep_path:
+    if dep_path is None:
+        dep_path = find_elevation_dem_path()
+    if not dep_path or not Path(dep_path).exists():
         raise FileNotFoundError(f"High-resolution topography not found for {das_id}.")
+
+    # When safe river burning / gorge breaching was used during build, HydroMT copies the burned
+    # DEM into `subgrid/dep_subgrid.tif`. Use `dep_subgrid.tif` for exact output grid alignment,
+    # but sample ground elevation from the pristine UNBURNED `dem_chip.tif` via WarpedVRT so
+    # artificial gorge-breach trenches (up to 8-10 m) never inflate mapped above-ground flood depths!
+    unburned_chip_p = Path("temp/chips") / das_id / "dem_chip.tif"
+    burned_chip_p = Path("temp/chips") / das_id / "dem_chip_burned.tif"
+    use_unburned_vrt = (
+        dep_path.name == "dep_subgrid.tif"
+        and unburned_chip_p.exists()
+        and burned_chip_p.exists()
+    )
+
+    if not das_clusters_gpkg or not Path(das_clusters_gpkg).exists():
+        try:
+            das_clusters_gpkg = str(find_das_clusters_path())
+        except FileNotFoundError:
+            pass
 
     das_tag = format_output_cluster_id(das_id)
     rp_tag = format_output_rp(rp)
@@ -1163,24 +1464,42 @@ def postprocess_sfincs_hazard_unified(
     )
     struct_4 = ndimage.generate_binary_structure(2, 1)
 
+    dem_label = f"{unburned_chip_p.name} (unburned ground on {dep_path.name} grid)" if use_unburned_vrt else dep_path.name
     print(
-        f"[{das_id}][{rp}] Unified hydrostatic post-processing on {dep_path.name} "
+        f"[{das_id}][{rp}] Unified hydrostatic post-processing on {dem_label} "
         f"({full_w:,} × {full_h:,} px @ {px_w:.0f}m | {total_tiles} tile(s), halo={halo_px}px | "
         f"reproj={reproj_method}, max_wse_jump={max_wse_jump_m:.1f}m, ext_dist={eff_ext_dist:.0f}m, hmin={hmin:.2f}m)..."
     )
 
     last_meta_px: Dict[str, int] = {"hole_mmu_px": 0, "island_mmu_px": eff_island_sieve_px, "min_hole_px": 0}
 
-    with (
-        rasterio.open(dep_path) as dep_src,
-        rasterio.open(raw_depth_tif, "w", **raw_prof) as dst_raw,
-        rasterio.open(depth_tif, "w", **depth_prof) as dst_depth,
-        rasterio.open(hazard_tif, "w", **class_prof) as dst_cls,
-        rasterio.open(fhi_tif, "w", **fhi_prof) as dst_fhi,
-    ):
+    from contextlib import ExitStack
+    from rasterio.vrt import WarpedVRT
+
+    with ExitStack() as stack:
+        if use_unburned_vrt:
+            raw_chip_src = stack.enter_context(rasterio.open(unburned_chip_p))
+            vrt_opts = {
+                "crs": dep_crs,
+                "transform": dep_transform,
+                "width": full_w,
+                "height": full_h,
+                "resampling": Resampling.bilinear,
+                "nodata": -9999.0,
+            }
+            if raw_chip_src.nodata is not None:
+                vrt_opts["src_nodata"] = raw_chip_src.nodata
+            dep_src = stack.enter_context(WarpedVRT(raw_chip_src, **vrt_opts))
+            dep_nodata = -9999.0
+        else:
+            dep_src = stack.enter_context(rasterio.open(dep_path))
+        dst_raw = stack.enter_context(rasterio.open(raw_depth_tif, "w", **raw_prof))
+        dst_depth = stack.enter_context(rasterio.open(depth_tif, "w", **depth_prof))
+        dst_cls = stack.enter_context(rasterio.open(hazard_tif, "w", **class_prof))
+        dst_fhi = stack.enter_context(rasterio.open(fhi_tif, "w", **fhi_prof))
         dst_cls.write_colormap(1, PERKA_COLORMAP_RGBA)
 
-        pbar = tqdm(total=total_tiles, desc=f"[{das_id}][{rp}] Downscale & BNPB", unit="tile")
+        pbar = tqdm(total=total_tiles, desc=f"[{das_id}][{rp}] Downscale & Classify", unit="tile")
         for r_idx in range(n_rows):
             row0 = r_idx * tile_size
             row1 = min(full_h, row0 + tile_size)
@@ -1296,7 +1615,7 @@ def postprocess_sfincs_hazard_unified(
 
                 refined_tile = refined_pad[sl_r0:sl_r1, sl_c0:sl_c1]
 
-                # 4. Perka BNPB No. 02/2012 Classification & Continuous Fuzzy Large FHI
+                # 4. Flood Hazard Classification (Kelas Bahaya Banjir) & Continuous Fuzzy Large FHI
                 cls_tile, fhi_tile = classify_depth_array(
                     depth=refined_tile,
                     hmin=hmin,
@@ -1353,9 +1672,9 @@ def postprocess_sfincs_hazard_unified(
             max_wse_jump_m=str(max_wse_jump_m),
             unified_engine="v2.2",
         )
-        dst_cls.set_band_description(1, f"BNPB Perka 2/2012 Flood Hazard Level (1:Low, 2:Medium, 3:High) [{classification_method}]")
+        dst_cls.set_band_description(1, f"Kelas Bahaya Banjir / Flood Hazard Level (1:Low, 2:Medium, 3:High) [{classification_method}]")
         dst_cls.update_tags(
-            standard="Perka BNPB No. 02/2012",
+            standard="Kelas Bahaya Banjir (Rendah/Sedang/Tinggi)",
             method=classification_method,
             hmin=str(hmin),
             low_thresh=str(low_thresh),
@@ -1366,7 +1685,7 @@ def postprocess_sfincs_hazard_unified(
         )
         dst_fhi.set_band_description(1, "Fuzzy Large Flood Hazard Index (0.0 to 1.0)")
         dst_fhi.update_tags(
-            standard="Fuzzy Large FHI calibrated to Perka BNPB No. 02/2012 depth thresholds",
+            standard="Fuzzy Large Flood Hazard Index (0.0-1.0)",
             hmin=str(hmin),
         )
 
@@ -1378,13 +1697,18 @@ def postprocess_sfincs_hazard_unified(
     write_fhi_continuous_qml(fhi_tif.with_suffix(".qml"))
 
     print(f"[OK] Depth raster written   : {depth_tif}")
-    print(f"[OK] BNPB classes written   : {hazard_tif} (+ .qml)")
+    print(f"[OK] Hazard classes written : {hazard_tif} (+ .qml)")
     print(f"[OK] Flood Hazard Index     : {fhi_tif} (+ .qml)")
 
     qa_report_path = out_dir / "qa_report.json"
     survey_val_path = out_dir / "survey_validation.json"
     print(f"[{das_id}][{rp}] Generating QA Report...")
     run_all_qa(model_dir=model_dir, out_json=qa_report_path)
+
+    if tuning_meta:
+        from tuning_config import write_tuning_audit_json
+        tuning_audit_path = write_tuning_audit_json(tuning_meta, out_dir / "tuning_parameters.json")
+        print(f"[OK] Tuning audit saved     : {tuning_audit_path}")
 
     das_geom_ind = f"data/das_clusters/individual/{das_id}.gpkg"
     validate_flood_map(

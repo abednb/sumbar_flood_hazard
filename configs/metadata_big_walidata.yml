@@ -1,0 +1,477 @@
+# ==============================================================================
+# KONFIGURASI METADATA RESMI & STANDAR DATA GEOSPASIAL (SDG / SPD)
+# IGT PETA BAHAYA BANJIR SKALA 1:25.000 — BADAN INFORMASI GEOSPASIAL (BIG)
+# ==============================================================================
+# Single Source of Truth (SSOT) untuk:
+#   1. Metadata Wajib per Paket Kabupaten/Kota (XML SNI 8843-1:2019,
+#      SNI ISO 19115-2:2020, SNI ISO 19115-3:2021, SNI ISO 19157-2:2021)
+#   2. Cloud-Native STAC Catalog & Items (pystac JSON)
+#   3. Dokumen Standar Data Geospasial / Spesifikasi Produk Data (.docx)
+#      mengacu pada Kepdeputi Bidang IIG BIG Nomor 4 Tahun 2025 &
+#      Peraturan BIG Nomor 3 Tahun 2025
+#
+# PETUNJUK PENGISIAN MANUAL:
+#   Cari seluruh teks bertanda "[ISI MANUAL: ...]" di bawah ini dan ganti dengan
+#   identitas Unit Kerja BIG (Walidata) serta Produsen Data resmi sebelum
+#   publikasi ke Ina-Geoportal / JIGN / Satu Data Indonesia.
+#   Setelah mengubah file ini, cukup jalankan ulang notebook/master/05_metadata.ipynb
+#   untuk memperbarui SELURUH XML, STAC, dan Dokumen SDG (.docx) secara serentak!
+# ==============================================================================
+
+schema_version: "1.0.0"
+
+# ------------------------------------------------------------------------------
+# 1. IDENTITAS PRODUK IGT & SKALA RESMI
+# ------------------------------------------------------------------------------
+product:
+  igt_code: "IGT-BBJ-25K"
+  product_name_id: "Peta Bahaya Banjir Skala 1:25.000"
+  product_name_en: "Flood Hazard Map Scale 1:25,000"
+  alternative_title: "Informasi Geospasial Tematik (IGT) Bahaya Banjir 2D Hidrodinamika Resolusi 10 m"
+  province_name: "Sumatera Barat"
+  province_code: "13"
+  official_scale_denominator: 25000
+  official_scale_label: "1:25.000"
+  spatial_resolution_m: 10.0
+  # Catatan teknis: ukuran piksel raster 10 m memenuhi ketelitian kartografis skala 1:25.000
+  # (0,4 mm x 25.000 = 10 m), sementara batas Minimum Mapping Unit (MMU) poligon banjir
+  # dipertahankan pada 1,00 ha (setara 1:50.000 per SNI 6502.3:2010 & Perka BNPB 02/2012)
+  # menyesuaikan resolusi DEM sumber bare-earth FABDEM 30 m (0,09 ha/piksel asli).
+  mmu_ha: 1.00
+  mmu_scale_note: "MMU 1,00 ha (SNI 6502.3:2010 / Perka BNPB No. 02/2012) berbasis DEM asli FABDEM 30 m; kisi penyajian raster 10 m untuk skala produk 1:25.000."
+  min_flood_depth_m: 0.15
+  uri_namespace: "https://geoportal.big.go.id/igt/bahaya-banjir/25k"
+  language_code: "ind"            # ISO 639-2 Alpha-3 (Kepdeputi IIG 4/2025 Bagian 2a)
+  character_set: "utf8"           # IANA MD_CharacterSetCode (Anak Lampiran II B.11)
+  spatial_representation: "grid"  # MD_SpatialRepresentationTypeCode (Anak Lampiran II B.3)
+  scope_level_package: "dataset"  # MD_ScopeCode (Anak Lampiran II B.6)
+  scope_level_series: "series"
+  topic_categories:
+    - "disaster"                  # MD_TopicCategoryCode No. 21
+    - "inlandWaters"              # MD_TopicCategoryCode No. 12
+  keywords:
+    theme:
+      - "Bahaya Banjir"
+      - "Flood Hazard"
+      - "Informasi Geospasial Tematik"
+      - "Pemodelan Hidrodinamika 2D"
+      - "Perka BNPB Nomor 02 Tahun 2012"
+      - "Satu Data Indonesia"
+    discipline:
+      - "Hidrologi"
+      - "Kebencanaan Hidrometeorologi"
+      - "Geospasial"
+    process:
+      - "HydroMT-SFINCS 2D Direct Rainfall-on-Grid"
+      - "Seamless Screened Harmonic WSE PDE"
+    product:
+      - "IGT Bahaya Banjir Skala 1:25.000"
+      - "Cloud Optimized GeoTIFF"
+  purpose_id: >
+    Menyediakan Informasi Geospasial Tematik (IGT) Bahaya Banjir tingkat Kabupaten/Kota
+    skala 1:25.000 (resolusi kisi 10 m) berbasis pemodelan hidrodinamika 2D yang terstandar,
+    mulus lintas batas DAS (seamless), dan tervalidasi lapangan untuk mendukung pengkajian
+    risiko bencana, penyusunan Rencana Tata Ruang Wilayah (RTRW), penanggulangan bencana,
+    dan integrasi Satu Data Indonesia melalui Jaringan Informasi Geospasial Nasional (JIGN).
+  abstract_template_id: >
+    Paket Informasi Geospasial Tematik (IGT) Peta Bahaya Banjir Skala 1:25.000 (resolusi spasial
+    10 m) untuk wilayah {kabkot_formal}, Provinsi {province_name} (Kode Kemendagri: {kdpkab}),
+    skenario {scenario_label}. Paket dataset ini mencakup tiga layer raster terpadu dalam format
+    GeoTIFF berpiramida (COG-ready): (1) Kedalaman Genangan Banjir (Flood_Depth, meter),
+    (2) Kelas Bahaya Banjir berdasarkan Peraturan Kepala BNPB Nomor 02 Tahun 2012
+    (FloodHazard_Classes: Rendah 0,15-<0,76 m; Sedang 0,76-1,50 m; Tinggi >1,50 m), dan
+    (3) Indeks Bahaya Banjir kontinu Fuzzy Large 0-1 (FloodHazard_Index). Data dihasilkan
+    melalui pemodelan hidrodinamika 2D HydroMT-SFINCS v2.4.0 (direct rainfall-on-grid dengan
+    subgrid topografi FABDEM 30 m, infiltrasi USDA-NRCS Curve Number CNB, dan pasut MHHW +0,80 m)
+    yang direkonsiliasi secara mulus (seamless) lintas {n_das} klaster DAS ({das_list}).
+  supplemental_info_id: >
+    Skala produk resmi ditetapkan pada 1:25.000 (ukuran piksel 10 m) dengan batas Minimum Mapping
+    Unit (MMU) 1,00 ha mengikuti resolusi DEM sumber FABDEM 30 m dan standar Perka BNPB No. 02/2012.
+    Model hidrodinamika 2D air jernih (clear-water) mencakup banjir fluvial, pluvial, dan pesisir;
+    tidak memodelkan aliran rombakan/banjir bandang bermuatan sedimen ekstrem (galodo/lahar)
+    maupun infrastruktur pengendali mikro (<30 m) yang belum terasimilasi data BWS.
+
+# ------------------------------------------------------------------------------
+# 2. IDENTITAS INSTITUSI — WALIDATA (CUSTODIAN) & PRODUSEN DATA (ORIGINATOR)
+#    >>> SILAKAN ISI MANUAL SESUAI STRUKTUR ORGANISASI BIG / TIM RESMI <<<
+# ------------------------------------------------------------------------------
+parties:
+  walidata_custodian:
+    role: "custodian"             # CI_RoleCode (Walidata IGT)
+    organization_name: "Badan Informasi Geospasial (BIG)"
+    unit_kerja: "[ISI MANUAL: Nama Pusat / Direktorat Walidata di BIG, mis. Pusat Pemetaan Tata Ruang dan Atlas / Pusat Pemetaan dan Integrasi Tematik]"
+    position_name: "[ISI MANUAL: Jabatan Penanggung Jawab Walidata, mis. Kepala Pusat ...]"
+    individual_name: "[ISI MANUAL: Nama Pejabat / PIC Walidata]"
+    address: "Jl. Raya Jakarta - Bogor Km. 46, Cibinong"
+    city: "Bogor"
+    administrative_area: "Jawa Barat"
+    postal_code: "16911"
+    country: "Indonesia"
+    phone: "[ISI MANUAL: +62-21-8752062 / Ekstensi Unit Kerja]"
+    email: "[ISI MANUAL: email.unitkerja@big.go.id]"
+    website: "https://www.big.go.id"
+
+  produsen_originator:
+    role: "originator"            # CI_RoleCode (Produsen Data)
+    organization_name: "[ISI MANUAL: Instansi Produsen Data, mis. Badan Informasi Geospasial (BIG) / Tim Pemodelan Bahaya Banjir]"
+    unit_kerja: "[ISI MANUAL: Unit Kerja / Kelompok Kerja Produsen Data]"
+    position_name: "[ISI MANUAL: Ketua Tim Teknis / Koordinator Pemodelan]"
+    individual_name: "[ISI MANUAL: Nama Penanggung Jawab Teknis / Modeler]"
+    address: "[ISI MANUAL: Alamat Kantor Produsen Data]"
+    city: "[ISI MANUAL: Kota/Kabupaten]"
+    administrative_area: "[ISI MANUAL: Provinsi]"
+    postal_code: "[ISI MANUAL: Kode Pos]"
+    country: "Indonesia"
+    phone: "[ISI MANUAL: Nomor Telepon Produsen Data]"
+    email: "[ISI MANUAL: email.produsen@big.go.id]"
+    website: "[ISI MANUAL: https://...]"
+
+  publisher:
+    role: "publisher"             # CI_RoleCode (Penerbit Geoportal)
+    organization_name: "Badan Informasi Geospasial (BIG)"
+    unit_kerja: "[ISI MANUAL: Unit Pengelola Ina-Geoportal / Pusat Pengelolaan dan Penyebarluasan IG]"
+    position_name: "[ISI MANUAL: Pengelola Geoportal Nasional]"
+    individual_name: "[ISI MANUAL: Nama PIC Publikasi]"
+    address: "Jl. Raya Jakarta - Bogor Km. 46, Cibinong"
+    city: "Bogor"
+    administrative_area: "Jawa Barat"
+    postal_code: "16911"
+    country: "Indonesia"
+    phone: "[ISI MANUAL: +62-21-8752062]"
+    email: "[ISI MANUAL: info@big.go.id]"
+    website: "https://tanahair.indonesia.go.id"
+
+  metadata_contact:
+    role: "pointOfContact"        # CI_RoleCode (Penanggung Jawab Metadata)
+    organization_name: "Badan Informasi Geospasial (BIG)"
+    unit_kerja: "[ISI MANUAL: Unit Kerja Penyusun Metadata]"
+    position_name: "[ISI MANUAL: Koordinator Metadata Geospasial]"
+    individual_name: "[ISI MANUAL: Nama Penyusun Metadata]"
+    address: "Jl. Raya Jakarta - Bogor Km. 46, Cibinong"
+    city: "Bogor"
+    administrative_area: "Jawa Barat"
+    postal_code: "16911"
+    country: "Indonesia"
+    phone: "[ISI MANUAL: Nomor Telepon Kontak Metadata]"
+    email: "[ISI MANUAL: metadata.unitkerja@big.go.id]"
+    website: "https://www.big.go.id"
+
+# ------------------------------------------------------------------------------
+# 3. BATASAN AKSES, HUKUM, & KEAMANAN (Anak Lampiran II B.1 & B.5)
+# ------------------------------------------------------------------------------
+constraints:
+  security_classification: "unrestricted"   # MD_ClassificationCode: unclassified / restricted / forOfficialUseOnly / limitedDistribution
+  # Catatan: Dalam Anak Lampiran II B.1 Kepdeputi 4/2025, kode untuk "tersedia untuk umum" adalah "unclassified"
+  classification_code: "unclassified"
+  access_constraints: "otherRestrictions"   # MD_RestrictionCode (Anak Lampiran II B.5)
+  use_constraints: "licenceUnrestricted"    # MD_RestrictionCode (Anak Lampiran II B.5)
+  other_constraints_id: >
+    Data Informasi Geospasial Tematik (IGT) bersifat terbuka untuk kepentingan pemerintah,
+    penelitian, dan publik sesuai ketentuan Peraturan Presiden Nomor 39 Tahun 2019 tentang
+    Satu Data Indonesia dan kebijakan akses data Badan Informasi Geospasial (BIG) dengan
+    mencantumkan sumber resmi Walidata.
+  use_limitation_id: >
+    Digunakan sebagai acuan penapisan bahaya banjir, kajian risiko bencana, dan masukan
+    perencanaan tata ruang tingkat Kabupaten/Kota (skala 1:25.000, MMU 1,00 ha). Tidak
+    diperuntukkan bagi desain rekayasa sipil detail tingkat persil (<30 m), drainase mikro
+    perkotaan, maupun pemetaan jalur luncuran banjir bandang/galodo bermuatan debris ekstrem.
+  user_note_id: "[ISI MANUAL: Catatan prasyarat hukum / Surat Keputusan penetapan atau lisensi resmi BIG jika ada]"
+  handling_description_id: "Distribusi resmi dilakukan melalui simpul jaringan Ina-Geoportal / JIGN BIG."
+
+# ------------------------------------------------------------------------------
+# 4. SISTEM REFERENSI SPASIAL & TEMPORAL (Kepdeputi 4/2025 Tabel 8 & B.7)
+# ------------------------------------------------------------------------------
+reference_system:
+  actual_file_epsg: "EPSG:32747"
+  actual_file_name: "WGS 84 / UTM zone 47S"
+  national_datum_code: "SRGI 2013"
+  national_projected_epsg: "EPSG:9497"
+  national_projected_name: "SRGI2013 / UTM zone 47S"
+  geographic_reference_epsg: "EPSG:4326"
+  geographic_srgi_epsg: "EPSG:9470"
+  reference_system_type: "projected"        # MD_ReferenceSystemTypeCode (Anak Lampiran II B.7 No. 26)
+  vertical_datum_note: "EGM2008 Geoid (melalui FABDEM v1-2 30 m bare-earth) dengan referensi muka air laut pasang tinggi rata-rata (MHHW +0,80 m)"
+  temporal_reference_system: "Kalender Gregorian (ISO 8601 / UTC+07:00 WIB)"
+  srgi_equivalence_note: >
+    Raster terproyeksi dalam sistem koordinat kanonik EPSG:32747 (WGS 84 / UTM Zone 47S)
+    untuk menyatukan wilayah Sumatera Barat lintas ekuator (UTM 47N & 47S). Secara geodetik,
+    datum WGS 84 ekuivalen dengan SRGI 2013 (EPSG:9497) pada orde sub-desimeter (<0,1 m),
+    jauh lebih halus daripada ukuran piksel raster 10 m.
+
+# ------------------------------------------------------------------------------
+# 5. DEFINISI 3 LAYER RASTER DALAM 1 PAKET KABUPATEN/KOTA (SNI ISO 19115-1/-2)
+# ------------------------------------------------------------------------------
+package_layers:
+  - key: "flood_depth"
+    suffix: "Flood_Depth.tif"
+    title_id: "Kedalaman Genangan Banjir Maksimum"
+    title_en: "Maximum Flood Inundation Depth"
+    attribute_code: "KEDALAMAN_M"
+    data_type: "Float32"
+    nodata: "NaN"
+    unit: "meter (m)"
+    valid_min: 0.15
+    valid_max_note: "Kontinu >= 0,15 m (ambang minimum bahaya 15 cm; nilai <0,15 m diset NoData)"
+    symbology_file_suffix: null
+    description_id: >
+      Nilai kontinu kedalaman genangan banjir maksimum (meter di atas permukaan tanah/DEM)
+      hasil penurunan hidrostatis subgrid 10 m dan rekonsiliasi batas antar-DAS (Screened
+      Harmonic WSE PDE). Piksel <0,15 m dieliminasi sebagai NoData untuk menyaring limpasan
+      permukaan dangkal dan derau DEM.
+
+  - key: "flood_hazard_classes"
+    suffix: "FloodHazard_Classes.tif"
+    title_id: "Kelas Bahaya Banjir (Perka BNPB No. 02/2012)"
+    title_en: "Flood Hazard Classes (Perka BNPB No. 02/2012)"
+    attribute_code: "KLS_BAHAYA"
+    data_type: "UInt8"
+    nodata: 0
+    unit: "Kelas Kategorikal (Ordinal 1-3)"
+    symbology_file_suffix: "FloodHazard_Classes.qml"
+    classes:
+      - code: 1
+        label: "Rendah"
+        label_en: "Low"
+        range_m: "0,15 m <= h < 0,76 m"
+        color_hex: "#34A853"
+        color_name_id: "Hijau"
+        definition_id: "Genangan banjir kelas bahaya rendah (kedalaman 0,15 m hingga kurang dari 0,76 m)"
+      - code: 2
+        label: "Sedang"
+        label_en: "Medium"
+        range_m: "0,76 m <= h <= 1,50 m"
+        color_hex: "#FBBC05"
+        color_name_id: "Kuning / Amber"
+        definition_id: "Genangan banjir kelas bahaya sedang (kedalaman 0,76 m hingga 1,50 m)"
+      - code: 3
+        label: "Tinggi"
+        label_en: "High"
+        range_m: "h > 1,50 m"
+        color_hex: "#EA4335"
+        color_name_id: "Merah"
+        definition_id: "Genangan banjir kelas bahaya tinggi (kedalaman lebih dari 1,50 m)"
+    description_id: >
+      Klasifikasi bahaya banjir 3 tingkat (Rendah, Sedang, Tinggi) yang diturunkan secara
+      deterministik dari layer Kedalaman Genangan mengacu pada Peraturan Kepala BNPB Nomor 02
+      Tahun 2012 tentang Pedoman Umum Pengkajian Risiko Bencana.
+
+  - key: "flood_hazard_index"
+    suffix: "FloodHazard_Index.tif"
+    title_id: "Indeks Bahaya Banjir Kontinu (Fuzzy Large 0-1)"
+    title_en: "Continuous Flood Hazard Index (Fuzzy Large 0-1)"
+    attribute_code: "INDEKS_BBJ"
+    data_type: "Float32"
+    nodata: "NaN"
+    unit: "Indeks Tanpa Satuan (0,00 - 1,00)"
+    valid_min: 0.0
+    valid_max: 1.0
+    symbology_file_suffix: "FloodHazard_Index.qml"
+    formula_note: "FHI(h) = 1 / (1 + (h / 1.125)^(-1.75)) untuk h >= 0,15 m; terkalibrasi terhadap ambang 0,76 m dan 1,50 m Perka BNPB 02/2012."
+    description_id: >
+      Indeks bahaya banjir kontinu bernilai 0 sampai 1 menggunakan fungsi keanggotaan Fuzzy
+      Large (midpoint x0 = 1,125 m; spread s = 1,75) sebagai pelengkap analitik indeks risiko
+      berbasis SIG terhadap kelas diskret Perka BNPB No. 02/2012.
+
+# ------------------------------------------------------------------------------
+# 6. SILSILAH DATA / LINEAGE & SUMBER MASUKAN (SNI ISO 19115-2:2020)
+# ------------------------------------------------------------------------------
+lineage:
+  software_stack:
+    - name: "Deltares SFINCS"
+      version: "2.4.0 (Galibier Release)"
+      role: "Solver hidrodinamika 2D subgrid (persamaan air dangkal inersia lokal / gelombang difusif)"
+    - name: "HydroMT & hydromt-sfincs"
+      version: "HydroMT 0.10.1 / hydromt-sfincs 1.2.2"
+      role: "Pembangunan domain model, pembakaran sungai (river burning), dan integrasi tabel subgrid"
+    - name: "Sumbar Unified Flood Hazard Pipeline"
+      version: "v2.2_seamless_kabkot"
+      role: "Pasca-pemrosesan hidrostatis 10 m, rekonsiliasi batas antar-DAS (Screened Harmonic WSE PDE), evaluasi 4 Pilar ISO 19157, dan pembangkitan metadata SNI 8843-1:2019"
+
+  sources:
+    - id: "SRC_DEM_FABDEM"
+      title: "FABDEM v1-2 (Forest And Buildings removed Copernicus DEM) 30 m"
+      provider: "University of Bristol / Copernicus GLO-30 (Hawker et al., 2022)"
+      edition: "v1-2 (2023)"
+      scale_or_resolution: "30 m (~1 arc-second)"
+      local_path: "data_raw/fabdem/FABDEM30m_Sumbar.tif"
+      usage: "Topografi permukaan tanah bebas kanopi/bangunan (bare-earth) untuk tabel subgrid elevasi-volume dan penurunan kedalaman 10 m."
+    - id: "SRC_RBI_LC_RIV"
+      title: "Peta Rupabumi Indonesia (RBI) — Penutup Lahan, Jaringan Sungai, dan Danau"
+      provider: "Badan Informasi Geospasial (BIG)"
+      edition: "[ISI MANUAL: Tahun/Edisi RBI BIG yang digunakan, mis. RBI 1:50.000 / 1:25.000 Edisi ...]"
+      scale_or_resolution: "1:25.000 - 1:50.000"
+      local_path: "data/landcover_rbi.tif; data/rivers.gpkg; data/lake.gpkg"
+      usage: "Parameterisasi kekasaran Manning n (15 kelas baku nasional), pembakaran alur sungai (river burning), perlindungan koridor sungai, dan ekstraksi inti danau kaldera."
+    - id: "SRC_SOIL_KEMENTAN"
+      title: "Peta Tanah Semi Detail (Tekstur Tanah & Kelompok Hidrologi Tanah HSG A-D)"
+      provider: "Kementerian Pertanian (BBSDLP)"
+      edition: "[ISI MANUAL: Tahun/Edisi Peta Tanah Kementan, mis. Skala 1:50.000]"
+      scale_or_resolution: "1:50.000 (dirasterisasi 100 m)"
+      local_path: "data/cn_amc2_100m.tif; data/cn_amc3_100m.tif"
+      usage: "Penurunan parameter infiltrasi USDA-NRCS Curve Number with Recovery (CNB: Smax, Seff, Ks) kondisi AMC-II (RP2-RP10) dan AMC-III (RP25-RP100)."
+    - id: "SRC_RAINFALL"
+      title: "Data Hujan Rancangan Spasial (Kala Ulang RP2-RP100) & Hindcast Kejadian Historis"
+      provider: "BMKG / Stasiun Hujan Sumatera Barat & NASA GPM IMERG V07 (untuk hindcast Siklon Senyar 2025)"
+      edition: "Analisis Frekuensi Hujan Rancangan 24 Jam & Rekonstruksi Siklon Senyar Nov 2025"
+      scale_or_resolution: "Grid NetCDF Per Jam (Hourly)"
+      local_path: "data/rainfall/rainfall_<scenario>_hourly.nc"
+      usage: "Gaya penggerak hujan langsung di atas kisi (direct rainfall-on-grid) 24 jam + resesi dinamis 24-60 jam."
+    - id: "SRC_ADMIN_BIG"
+      title: "Batas Wilayah Administrasi Kabupaten/Kota (TASWIL)"
+      provider: "Badan Informasi Geospasial (BIG) / Kemendagri"
+      edition: "TASWIL5000020230907KABKOTA (2023)"
+      scale_or_resolution: "1:50.000 (Kepmendagri 050-145/2022)"
+      local_path: "data/boundary_kabkot.gpkg"
+      usage: "Acuan pemotongan wilayah administrasi resmi dan pengkodean KDPKAB/WADMKK."
+    - id: "SRC_QFIELD_SURVEY"
+      title: "Data Survei Lapangan Ground-Truth Kejadian Banjir & Bekas Muka Air (HWM)"
+      provider: "Survei Lapangan QField Tim Sumatera Barat"
+      edition: "2025-2026 (n = 359 titik teraudit)"
+      scale_or_resolution: "Titik GPS Lapangan (median offset foto-GPS 13,8 m)"
+      local_path: "data/survey_flood_ground_truth.parquet"
+      usage: "Validasi independen 4 Pilar ISO 19157 (POD multi-skala 0/30/80 m, proteksi amplop kelas BNPB, MedAE kedalaman, dan titik kontrol kering)."
+
+  process_steps:
+    - step: 1
+      title: "Pra-Pemrosesan & Standardisasi Data Masukan (Stage 0)"
+      description: >
+        Penyelarasan seluruh lapisan dasar (FABDEM 30 m, RBI Penutup Lahan & Sungai, Peta Tanah
+        Kementan, batas DAS, dan kubus hujan NetCDF) ke proyeksi kanonik WGS 84 / UTM Zone 47S
+        (EPSG:32747), sanitasi nilai NoData DEM pesisir, pembentukan raster USDA-NRCS Curve Number
+        (CNB AMC-II/AMC-III), serta pembersihan dan QC titik survei lapangan QField.
+    - step: 2
+      title: "Pemodelan Hidrodinamika 2D Subgrid per Klaster DAS (Stage 1)"
+      description: >
+        Pembangunan model HydroMT-SFINCS v2.4.0 pada 17 klaster DAS Sumatera Barat (mesh fluks
+        40-80 m dengan tabel subgrid topografi 10 m, pembakaran alur sungai RBI n=0,045, mask
+        aktif DAS ketat, drainase tepi danau kaldera >=5 km2, syarat batas pasang surut MHHW +0,80 m,
+        outflow sungai lintas batas berbasis DEM, infiltrasi CNB single-counted, dan hujan rancangan
+        24 jam + resesi dinamis 24-60 jam). Verifikasi fisika internal disimpan pada qa_report.json.
+    - step: 3
+      title: "Pasca-Pemrosesan Hidrostatis & Klasifikasi Perka BNPB 02/2012 (Stage 1/3)"
+      description: >
+        Penurunan resolusi muka air (WSE) ke kisi 10 m dengan penjagaan tebing satu sisi
+        (cliff-guarded bilinear, max_wse_jump = 1,0 m), penerapan ambang kedalaman minimum 0,15 m,
+        perlindungan lereng 3 tingkat Van Zuidam (5/8/15 derajat) dengan perisai koridor sungai RBI
+        30 m, pemulihan tepi bilinear murni (freeboard = 0,0 m), bridging jalan/tanggul 30 m,
+        penyaringan MMU 1,00 ha (lantai pinhole 0,09 ha), dan klasifikasi Perka BNPB No. 02/2012
+        serta Indeks Fuzzy Large (0-1).
+    - step: 4
+      title: "Mosaik Seamless Kabupaten/Kota & Rekonsiliasi Batas DAS (Stage 3)"
+      description: >
+        Penyatuan klaster DAS penyusun ke kisi master kanonik 10 m (EPSG:32747) dan rekonsiliasi
+        diskontinuitas batas DAS menggunakan persamaan difusi harmonik WSE (Topography-Gated
+        Screened Harmonic WSE PDE, mode physics_anchored, lebar koridor 300 m, skala difusi 120 m,
+        batas lereng <5 derajat) yang menjaga piksel interior otoritatif tetap utuh (0,000 m drift).
+        Hasil audit kontinuitas disimpan pada seam_qa.json.
+    - step: 5
+      title: "Evaluasi Kualitas 4 Pilar ISO 19157 & Pembangkitan Metadata Wajib BIG (Stage 4-5)"
+      description: >
+        Evaluasi akurasi spasial multi-skala (0 m, 30 m, 80 m), proteksi amplop kelas BNPB,
+        diagnostik titik kering, dan agregasi QA fisika DAS (metadata_quality_summary.json),
+        dilanjutkan pembangkitan otomatis metadata paket XML SNI 8843-1:2019 / SNI ISO 19115-3:2021
+        + SNI ISO 19157-2:2021, katalog STAC, serta pengemasan folder final IGT Bahaya Banjir.
+
+# ------------------------------------------------------------------------------
+# 7. PEMELIHARAAN & DISTRIBUSI DATA (Kepdeputi 4/2025 Tabel 10 & Tabel 12)
+# ------------------------------------------------------------------------------
+maintenance:
+  frequency_code: "asNeeded"      # MD_MaintenanceFrequencyCode (Anak Lampiran II B.8)
+  review_cycle_iso8601: "P5Y"     # ISO 8601 Duration: Evaluasi minimal 1 kali dalam 5 tahun (PerBIG 3/2025 Pasal 16)
+  description_id: >
+    Pemutakhiran Peta Bahaya Banjir dilaksanakan secara berkala paling sedikit 1 (satu) kali
+    dalam 5 (lima) tahun sesuai Pasal 16 Peraturan BIG Nomor 3 Tahun 2025, atau sewaktu-waktu
+    (asNeeded) apabila tersedia pembaruan DEM resolusi lebih tinggi (DEMNAS/LiDAR/IFSAR),
+    perubahan tutupan lahan signifikan, pembangunan infrastruktur pengendali banjir BWS, atau
+    kejadian banjir ekstrem baru.
+  storage_note_id: >
+    Penyimpanan data otoritatif dan arsip versi dilakukan oleh Walidata (Badan Informasi
+    Geospasial) pada repositori infrastruktur data geospasial nasional (JIGN / Ina-Geoportal).
+
+distribution:
+  format_name: "Cloud Optimized GeoTIFF (GeoTIFF + Internal Overviews)"
+  format_version: "GeoTIFF 1.1 / COG-ready (LZW Compressed, 256x256 Tiled)"
+  file_structure: "Raster (Grid)"
+  unit_of_distribution: "Paket Wilayah Kabupaten/Kota per Skenario Kala Ulang (3 Layer Raster + QML + Metadata XML)"
+  media_name: "Digital File / Online Download"
+  service_endpoint_wms: "[ISI MANUAL: https://geoserver.big.go.id/.../wms]"
+  service_endpoint_wcs: "[ISI MANUAL: https://geoserver.big.go.id/.../wcs]"
+  download_portal_url: "[ISI MANUAL: https://tanahair.indonesia.go.id/...]"
+  sdg_download_url: "[ISI MANUAL: https://geoportal.big.go.id/sdg/IGT_Bahaya_Banjir_25K.pdf]"
+
+# ------------------------------------------------------------------------------
+# 8. PENGATURAN KHUSUS DOKUMEN STANDAR DATA GEOSPASIAL (SDG / SPD .DOCX)
+#    Mengacu pada Kepdeputi Bidang IIG BIG Nomor 4 Tahun 2025
+# ------------------------------------------------------------------------------
+sdg_document:
+  document_title: "Standar Data Geospasial Informasi Geospasial Tematik (IGT) Peta Bahaya Banjir Skala 1:25.000"
+  document_version: "Versi 1.0 (Rancangan / Draft Harmonisasi)"
+  document_date: "2026-12-20"
+  document_format: "application/vnd.openxmlformats-officedocument.wordprocessingml.document; application/pdf"
+  document_maintenance: "Direviu dan dievaluasi minimal 1 (satu) kali dalam 5 (lima) tahun (Peraturan BIG Nomor 3 Tahun 2025 Pasal 16)."
+  use_cases:
+    - number: "UC-01 / 2026"
+      name: "Penyusunan Kajian Risiko Bencana (KRB) dan Rencana Penanggulangan Bencana Daerah"
+      summary: "Penggunaan layer Kelas Bahaya Banjir (Perka BNPB 02/2012) dan Kedalaman Genangan skala 1:25.000 oleh BNPB/BPBD dan Pemerintah Daerah untuk menghitung indeks bahaya, keterpaparan penduduk, dan estimasi kerugian."
+      objective: "Menghasilkan peta risiko banjir Kabupaten/Kota yang konsisten secara spasial lintas batas DAS dan terstandar nasional."
+      actors: "BNPB, BPBD Provinsi/Kabupaten/Kota, Bappeda"
+      stakeholders: "BIG (Walidata), BNPB, Kementerian Dalam Negeri, Kementerian PUPR (BWS), Pemerintah Daerah"
+      success_scenario: "Pengguna mengunduh paket raster + metadata XML dari Ina-Geoportal, memverifikasi kelengkapan metadata SNI 8843-1:2019, dan melakukan tumpang susun (overlay) dengan data kerentanan serta kapasitas daerah."
+      trigger: "Mandat penyusunan/pemutakhiran dokumen KRB atau pascakejadian bencana hidrometeorologi."
+      precondition: "Paket IGT Bahaya Banjir Kabupaten/Kota berstatus READY_FOR_PUBLISH dan tersedia pada simpul jaringan JIGN."
+      postcondition: "Terbitnya peta dan tabel analisis risiko bencana banjir tingkat Kabupaten/Kota yang dapat dipertanggungjawabkan."
+    - number: "UC-02 / 2026"
+      name: "Integrasi Muatan Kebencanaan dalam Penyusunan dan Revisi RTRW Kabupaten/Kota"
+      summary: "Pemanfaatan zonasi bahaya banjir skala 1:25.000 sebagai lapisan pertimbangan teknis pengendalian pemanfaatan ruang pada kawasan lindung setempat dan kawasan budidaya rawan banjir."
+      objective: "Memastikan kebijakan pola ruang dan struktur ruang RTRW memitigasi paparan terhadap bahaya banjir ekstrem (RP100)."
+      actors: "Dinas Pekerjaan Umum dan Penataan Ruang (PUPR), Kementerian ATR/BPN, Bappeda"
+      stakeholders: "BIG, Kementerian ATR/BPN, Pemerintah Kabupaten/Kota, BWS"
+      success_scenario: "Tim penyusun RTRW mengintegrasikan layer FloodHazard_Classes.tif (EPSG:32747 / ekuivalen SRGI 2013) ke dalam basis data geospasial RTRW dan merujuk Map Quality Card untuk batasan pemanfaatan skala."
+      trigger: "Proses penyusunan baru atau peninjauan kembali (PK) RTRW Kabupaten/Kota."
+      precondition: "Tersedianya Peta Bahaya Banjir seamless bebas rekahan antar-DAS pada sistem referensi nasional."
+      postcondition: "Arahan peraturan zonasi kawasan rawan bencana banjir termuat dalam dokumen RTRW."
+
+  additional_information_id:
+    - "Produk data geospasial ini menjadi informasi geospasial tematik resmi [ISI MANUAL: Badan Informasi Geospasial (BIG) selaku Walidata]; apabila ditemukan data yang beredar di luar saluran distribusi resmi tanpa metadata SNI 8843-1:2019 dan checksum SHA-256 yang sesuai, maka Walidata/Produsen Data tidak bertanggung jawab atas kualitas data yang dihasilkan."
+    - "Apabila ditemukan ketidaksesuaian antara data yang diterima pengguna dengan Spesifikasi Produk Data ini atau terdapat temuan survei lapangan terbaru (seperti pembangunan tanggul/normalisasi sungai BWS), maka akan dilakukan reviu teknis dan tindak lanjut pemutakhiran data."
+    - "Penggunaan skala produk 1:25.000 (piksel 10 m) dilengkapi keterbukaan kualitas ISO 19157 mengenai penggunaan DEM sumber FABDEM 30 m dan MMU 1,00 ha serta catatan khusus untuk wilayah berstatus Review Flagged pada laporan evaluasi model."
+
+# ------------------------------------------------------------------------------
+# 9. SKENARIO YANG DIDUKUNG (Label Deskriptif Otomatis)
+# ------------------------------------------------------------------------------
+scenarios:
+  rp2:
+    label_id: "Kala Ulang 2 Tahun (RP2)"
+    label_en: "2-Year Return Period (RP2)"
+    type: "probabilistic_design_storm"
+    amc: "AMC-II (Normal)"
+  rp5:
+    label_id: "Kala Ulang 5 Tahun (RP5)"
+    label_en: "5-Year Return Period (RP5)"
+    type: "probabilistic_design_storm"
+    amc: "AMC-II (Normal)"
+  rp10:
+    label_id: "Kala Ulang 10 Tahun (RP10)"
+    label_en: "10-Year Return Period (RP10)"
+    type: "probabilistic_design_storm"
+    amc: "AMC-II (Normal)"
+  rp25:
+    label_id: "Kala Ulang 25 Tahun (RP25)"
+    label_en: "25-Year Return Period (RP25)"
+    type: "probabilistic_design_storm"
+    amc: "AMC-III (Basah / Monsun)"
+  rp50:
+    label_id: "Kala Ulang 50 Tahun (RP50)"
+    label_en: "50-Year Return Period (RP50)"
+    type: "probabilistic_design_storm"
+    amc: "AMC-III (Basah / Monsun)"
+  rp100:
+    label_id: "Kala Ulang 100 Tahun (RP100)"
+    label_en: "100-Year Return Period (RP100)"
+    type: "probabilistic_design_storm"
+    amc: "AMC-III (Basah / Monsun Ekstrem)"
+  senyar2025:
+    label_id: "Rekonstruksi Kejadian Historis Siklon Tropis Senyar (November 2025)"
+    label_en: "Historical Event Hindcast Tropical Cyclone Senyar (November 2025)"
+    type: "historical_event_hindcast"
+    amc: "AMC-III (Fusi GPM IMERG V07 + 18 Pos Hujan BMKG, 168 Jam)"

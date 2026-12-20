@@ -3,7 +3,7 @@ Universal Standalone SFINCS Automated Pipeline for Flood Hazard Modeling
 ========================================================================
 Supports any regional watershed cluster (e.g., Sumbar, Java, Kalimantan, global)
 with dynamic CRS, flexible cluster identifier matching, automated data chipping,
-subgrid river burning, rigorous boundary conditioning, and Perka BNPB No. 2/2012 classification.
+subgrid river burning, rigorous boundary conditioning, and 3-tier flood hazard classification.
 """
 
 import gc
@@ -15,7 +15,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 import geopandas as gpd
 import numpy as np
 import pandas as pd
@@ -35,6 +35,7 @@ if str(script_dir) not in sys.path:
     sys.path.insert(0, str(script_dir))
 import _env
 from flood_core import (
+    burn_rivers_safe_into_dem,
     detect_domain_outflows,
     extract_major_lake_cores_and_masks,
     fill_coastal_nodata_block,
@@ -42,9 +43,20 @@ from flood_core import (
     refine_flood_depth_tile,
     sanitize_dem_array,
 )
-from geo_utils import compute_wmo_arf, get_dynamic_recession_hours
+from geo_utils import (
+    STANDARD_RECESSION_HOURS,
+    cn2_to_cn1,
+    cn2_to_cn3,
+    compute_wmo_arf,
+    get_dynamic_recession_hours,
+)
 from perka_bnpb_classification import classify_perka_bnpb
 from qa_checks import check_roughness, check_boundaries, check_peak_timing, volume_balance, run_all_qa
+from tuning_config import (
+    format_tuning_summary,
+    get_river_profile_spec,
+    resolve_das_tuning,
+)
 from validate_against_survey import validate_flood_map
 
 
@@ -179,16 +191,19 @@ def find_cluster_geometry(
 
 def find_elevation_dem_path(explicit_path: Optional[Union[str, Path]] = None) -> Path:
     """
-    Finds the elevation DEM raster unambiguously (supports both projected DEMs and native 30m FABDEM).
-    Rejects loose glob fallbacks (Issue M5).
+    Finds the regional elevation DEM raster unambiguously across ANY Indonesian province
+    (supports both native 30 m FABDEM, DEMNAS 8.3 m, LiDAR DTMs, and projected DEMs).
+    Rejects ambiguous multi-file folders so the wrong DEM is never silently picked.
     """
-    if explicit_path:
+    if explicit_path and str(explicit_path).strip().lower() not in {"", "auto", "none"}:
         p = Path(explicit_path).resolve()
         if p.exists():
             return p
         raise FileNotFoundError(f"Explicitly specified DEM not found at: {p}")
 
+    # 1. Standard province-agnostic filenames + Sumbar backward-compatible default
     candidates = [
+        Path("data/dem_source.tif"),
         Path("data/fabdem_30m.tif"),
         Path("data_raw/fabdem/FABDEM30m_Sumbar.tif"),
         Path("data/fabdem_reprojected.tif"),
@@ -199,22 +214,93 @@ def find_elevation_dem_path(explicit_path: Optional[Union[str, Path]] = None) ->
         if cand.exists():
             return cand.resolve()
 
+    # 2. Portable auto-discovery for colleagues running another province:
+    #    accept ONLY if there is unambiguously ONE elevation GeoTIFF inside data_raw/fabdem or data_raw/dem
+    #    (automatically ignores visualization derivatives like *_hillshade.tif, *_slope.tif, *_aspect.tif)
+    _ignore_tokens = ("hillshade", "slope", "aspect")
+    for search_dir in (Path("data_raw/fabdem"), Path("data_raw/dem")):
+        if search_dir.is_dir():
+            tifs = sorted(
+                p for p in (list(search_dir.glob("*.tif")) + list(search_dir.glob("*.tiff")))
+                if p.is_file() and not any(tok in p.name.lower() for tok in _ignore_tokens)
+            )
+            if len(tifs) == 1:
+                return tifs[0].resolve()
+            if len(tifs) > 1:
+                raise ValueError(
+                    f"Multiple DEM rasters found in '{search_dir}': {[t.name for t in tifs]}. "
+                    f"Please set SOURCE_DEM explicitly in your notebook Control Panel."
+                )
+
     raise FileNotFoundError(
         f"Elevation DEM raster could not be resolved.\n"
-        f"Checked standard locations: {[str(c) for c in candidates]}.\n"
-        f"Please provide an explicit path."
+        f"Checked standard locations: {[str(c) for c in candidates]} and single-file auto-discovery in data_raw/fabdem/ & data_raw/dem/.\n"
+        f"Please provide SOURCE_DEM explicitly."
+    )
+
+
+def find_das_clusters_path(explicit_path: Optional[Union[str, Path]] = None) -> Path:
+    """
+    Finds the watershed cluster boundary GeoPackage unambiguously across ANY Indonesian province.
+    """
+    if explicit_path and str(explicit_path).strip().lower() not in {"", "auto", "none"}:
+        p = Path(explicit_path).resolve()
+        if p.exists():
+            return p
+
+    candidates = [
+        Path("data/das_clusters/das_clusters.gpkg"),
+        Path("data/das_clusters/sumbar_das_cluster.gpkg"),
+    ]
+    for cand in candidates:
+        if cand.exists():
+            return cand.resolve()
+
+    das_dir = Path("data/das_clusters")
+    if das_dir.is_dir():
+        gpkgs = sorted(p for p in das_dir.glob("*.gpkg") if p.is_file())
+        if len(gpkgs) == 1:
+            return gpkgs[0].resolve()
+        if len(gpkgs) > 1:
+            raise ValueError(
+                f"Multiple cluster GeoPackages found in '{das_dir}': {[g.name for g in gpkgs]}. "
+                f"Please set DAS_CLUSTERS_GPKG explicitly in your notebook Control Panel."
+            )
+
+    raise FileNotFoundError(
+        f"Watershed cluster GeoPackage not found. Place a single *.gpkg in 'data/das_clusters/' "
+        f"or specify DAS_CLUSTERS_GPKG explicitly."
     )
 
 
 def compute_river_hydraulic_geometry(
     rivers_gdf: gpd.GeoDataFrame,
     river_polygons_gpkg: Optional[Union[str, Path]] = "data/rivers_ar.gpkg",
-    silted_profile: bool = True,
+    silted_profile: Optional[bool] = None,
+    river_profile: str = "silted_alluvial",
+    river_depth_trunk_m: Optional[float] = None,
+    river_width_trunk_m: Optional[float] = None,
+    river_manning_n: Optional[float] = None,
 ) -> gpd.GeoDataFrame:
     """
-    Assigns hydraulic geometry parameters (rivwth, rivdph, manning) to river centerlines
-    using Indonesian aggraded/silted channel geometry (default v2.0 standard) and optional
-    BIG RBI river polygon widths (rivers_ar.gpkg) when available (Issue H2).
+    Assigns hydraulic geometry parameters (`rivwth`, `rivdph`, `manning`) to river centerlines
+    using direct numeric physical parameters (`river_depth_trunk_m`, `river_width_trunk_m`,
+    `river_manning_n`), national Indonesian geomorphic channel profiles
+    (`configs/indonesia_basin_archetypes.yml`), and optional BIG RBI river polygon widths
+    (`data/rivers_ar.gpkg`) when available.
+
+    Direct numeric overrides (recommended for team fine-tuning):
+      - `river_depth_trunk_m` : Trunk depth [m]; named tributaries scale smoothly to ~0.65x
+                                and small headwaters to ~0.40x (clipped [0.30, 0.70] m).
+      - `river_width_trunk_m` : Fallback trunk width [m]; tributaries scale to ~0.68x / ~0.36x
+                                (automatically expanded where mapped in `rivers_ar.gpkg`).
+      - `river_manning_n`     : Channel Manning's roughness coefficient [s/m^(1/3)].
+
+    Backward-compatible named `river_profile` values:
+      - `"silted_alluvial"`   : Aggraded/silted coastal & foothill rivers (8/15/22 m, 0.35/0.55/0.80 m, n=0.045)
+      - `"incised_trunk"`     : Large intermontane & gorge basins >1,500 km2 (10/20/35 m, 0.50/1.20/2.20 m, n=0.035)
+      - `"mega_alluvial"`     : Wide Kalimantan/Sumatra/Papua trunk rivers (12/25/45 m, 0.60/1.50/3.00 m, n=0.032)
+      - `"urban_channelized"` : Engineered/dredged urban channels (8/15/25 m, 0.60/1.20/2.00 m, n=0.030)
     """
     gdf = rivers_gdf.copy()
     num_rivers = len(gdf)
@@ -224,19 +310,46 @@ def compute_river_hydraulic_geometry(
     # Base estimates from channel class / naming
     has_name = gdf["NAMOBJ"].notna() if "NAMOBJ" in gdf.columns else np.zeros(num_rivers, dtype=bool)
     is_double_line = (gdf["REMARK"] == "Sungai") if "REMARK" in gdf.columns else np.zeros(num_rivers, dtype=bool)
-    length = gdf["SHAPE_Leng"].values if "SHAPE_Leng" in gdf.columns else np.full(num_rivers, 500.0)
+    length = gdf["SHAPE_Leng"].values if "SHAPE_Leng" in gdf.columns else gdf.geometry.length.values
 
-    if silted_profile:
-        # Calibrated silted/aggraded Indonesian alluvial channel profile (v2.0 national standard):
-        # Prevents artificial over-carving of trenches in FABDEM while preserving realistic overbank spill.
-        rivwth = np.where(is_double_line | (has_name & (length > 2000)), 22.0, np.where(has_name, 15.0, 8.0))
-        rivdph = np.where(is_double_line | (has_name & (length > 2000)), 0.80, np.where(has_name, 0.55, 0.35))
-        manning_n = 0.045  # Vegetated/aggraded tropical river banks (Chow 1959 / Arcement & Schneider 1989)
-    else:
+    if silted_profile is False and river_profile == "silted_alluvial":
         # Legacy idealized clean channel profile
-        rivwth = np.where(is_double_line | (has_name & (length > 2000)), 30.0, np.where(has_name, 20.0, 12.0))
-        rivdph = np.where(is_double_line | (has_name & (length > 2000)), 1.20, np.where(has_name, 0.85, 0.60))
+        w_tr, w_nm, w_sm, w_poly_max = 30.0, 20.0, 12.0, 250.0
+        d_tr, d_nm, d_sm = 1.20, 0.85, 0.60
         manning_n = 0.035
+    else:
+        spec = get_river_profile_spec(river_profile)
+        w_tr = float(spec["rivwth_trunk_m"])
+        w_nm = float(spec["rivwth_named_m"])
+        w_sm = float(spec["rivwth_small_m"])
+        w_poly_max = float(spec.get("rivwth_poly_max_m", 250.0))
+        d_tr = float(spec["rivdph_trunk_m"])
+        d_nm = float(spec["rivdph_named_m"])
+        d_sm = float(spec["rivdph_small_m"])
+        manning_n = float(spec["manning_n"])
+
+    # Direct numeric physical overrides (preserving exact profile numbers if trunk value matches!)
+    if river_depth_trunk_m is not None:
+        req_d = float(np.clip(float(river_depth_trunk_m), 0.20, 10.0))
+        if abs(req_d - d_tr) > 1e-4:
+            d_tr = req_d
+            d_nm = round(min(d_tr, max(0.35, 0.65 * d_tr)), 2)
+            d_sm = round(min(d_nm, float(np.clip(0.40 * d_tr, 0.30, 0.70))), 2)
+
+    if river_width_trunk_m is not None:
+        req_w = float(np.clip(float(river_width_trunk_m), 8.0, 250.0))
+        if abs(req_w - w_tr) > 1e-4:
+            w_tr = req_w
+            w_nm = round(min(w_tr, max(10.0, 0.68 * w_tr)), 1)
+            w_sm = round(min(w_nm, max(8.0, 0.36 * w_tr)), 1)
+            w_poly_max = float(np.clip(w_tr * 10.0, 250.0, 400.0))
+
+    if river_manning_n is not None:
+        manning_n = float(np.clip(float(river_manning_n), 0.015, 0.15))
+
+    is_trunk = is_double_line | (has_name & (length > 2000))
+    rivwth = np.where(is_trunk, w_tr, np.where(has_name, w_nm, w_sm))
+    rivdph = np.where(is_trunk, d_tr, np.where(has_name, d_nm, d_sm))
 
     # Enhance trunk widths using mapped BIG RBI river polygons (rivers_ar.gpkg) when available
     if river_polygons_gpkg and Path(river_polygons_gpkg).exists():
@@ -249,7 +362,7 @@ def compute_river_hydraulic_geometry(
                 # Effective hydraulic width proxy for elongated river polygons: W ~ 2 * Area / Perimeter
                 perim = np.maximum(ar_gdf.geometry.length.values, 1.0)
                 ar_gdf = ar_gdf.copy()
-                ar_gdf["_poly_w"] = np.clip((2.0 * ar_gdf.geometry.area.values) / perim, 12.0, 250.0)
+                ar_gdf["_poly_w"] = np.clip((2.0 * ar_gdf.geometry.area.values) / perim, 12.0, w_poly_max)
                 joined = gpd.sjoin(gdf[["geometry"]], ar_gdf[["geometry", "_poly_w"]], how="left", predicate="intersects")
                 max_poly_w = joined.groupby(joined.index)["_poly_w"].max()
                 mapped_w = np.array([float(max_poly_w.get(idx, np.nan)) for idx in gdf.index], dtype=float)
@@ -282,12 +395,19 @@ def _detect_epsg(path: Path, fallback_epsg: int) -> int:
 def prepare_cluster_clipped_rasters(
     das_id: str,
     das_geom: gpd.GeoDataFrame,
-    source_dem: Optional[Path] = None,
+    source_dem: Optional[Union[str, Path]] = None,
     buffer_meters: float = 2000.0,
     chip_res_m: float = 10.0,
     outlet_gpkg: Optional[Union[str, Path]] = None,
     dx_m: float = 80.0,
     lake_gpkg: Optional[Union[str, Path]] = "data/lake.gpkg",
+    river_profile: str = "silted_alluvial",
+    safe_river_burn: bool = True,
+    max_gorge_breach_m: Optional[float] = None,
+    gorge_breach_max_m: Optional[float] = None,
+    river_depth_trunk_m: Optional[float] = None,
+    river_width_trunk_m: Optional[float] = None,
+    river_manning_n: Optional[float] = None,
 ) -> Tuple[str, Optional[Path]]:
     """
     Extracts a local windowed chip of the DEM for the specific cluster with metadata caching (Issue M6).
@@ -310,8 +430,11 @@ def prepare_cluster_clipped_rasters(
     chip_dir = (root_dir / "temp" / "chips" / das_id).resolve()
     chip_dir.mkdir(parents=True, exist_ok=True)
 
-    if source_dem is None or not source_dem.exists():
-        source_dem = find_elevation_dem_path()
+    source_dem_p = Path(source_dem) if source_dem is not None else None
+    if source_dem_p is None or not source_dem_p.exists():
+        source_dem = find_elevation_dem_path(source_dem_p)
+    else:
+        source_dem = source_dem_p.resolve()
 
     active_crs = das_geom.crs
     das_poly_geom = das_geom.geometry.iloc[0]
@@ -484,20 +607,92 @@ def prepare_cluster_clipped_rasters(
     dem_crs_val = _detect_epsg(dem_chip_path, fallback_epsg=(active_crs.to_epsg() or 32747))
     region_crs_val = active_crs.to_epsg() or dem_crs_val
 
-    # 3. Clip and Condition Rivers for Subgrid Burning (Issue H2)
+    # 3. Clip and Condition Rivers for Subgrid Burning (Direct Numeric or Archetype Profile)
     rivers_chip_path = chip_dir / "rivers.gpkg"
     base_rivers_path = root_dir / "data" / "rivers.gpkg"
     riv_for_outflows = None
     if base_rivers_path.exists():
         riv_gdf = gpd.read_file(base_rivers_path, bbox=bbox)
         if not riv_gdf.empty:
-            riv_conditioned = compute_river_hydraulic_geometry(riv_gdf)
+            riv_conditioned = compute_river_hydraulic_geometry(
+                riv_gdf,
+                river_profile=river_profile,
+                river_depth_trunk_m=river_depth_trunk_m,
+                river_width_trunk_m=river_width_trunk_m,
+                river_manning_n=river_manning_n,
+            )
             riv_conditioned.to_file(rivers_chip_path, driver="GPKG")
             riv_for_outflows = riv_conditioned
         else:
             shutil.copy2(base_rivers_path, rivers_chip_path)
     else:
         rivers_chip_path = base_rivers_path
+
+    # 3B. Safe Zero-Extrapolation River Burning & Optional Monotonic Gorge Breaching
+    #     Eliminates hydromt_sfincs 1.2.2 burn_river_rect() steep-slope extrapolation chasms
+    #     (-100 m inland pits) while preserving pristine raw `dem_chip.tif` for outflow checks.
+    dem_for_model = dem_chip_path
+    river_manning_chip_path = chip_dir / "river_manning_chip.tif"
+    if safe_river_burn:
+        rprof_spec = get_river_profile_spec(river_profile)
+        breach_arg = gorge_breach_max_m if gorge_breach_max_m is not None else max_gorge_breach_m
+        eff_breach_m = float(rprof_spec.get("max_gorge_breach_m", 0.0)) if breach_arg is None else float(breach_arg)
+        eff_d = float(rprof_spec["rivdph_trunk_m"]) if river_depth_trunk_m is None else float(river_depth_trunk_m)
+        eff_w = float(rprof_spec["rivwth_trunk_m"]) if river_width_trunk_m is None else float(river_width_trunk_m)
+        eff_n = float(rprof_spec["manning_n"]) if river_manning_n is None else float(river_manning_n)
+        burned_dem_path = chip_dir / "dem_chip_burned.tif"
+        burn_meta_path = chip_dir / "burn_meta.json"
+        riv_mtime = os.path.getmtime(base_rivers_path) if base_rivers_path.exists() else 0.0
+        burn_key = (
+            f"v2_safeburn_{cache_hash}_{riv_mtime}_{river_profile}_"
+            f"d{eff_d:.3f}_w{eff_w:.2f}_n{eff_n:.4f}_b{eff_breach_m:.2f}"
+        )
+        burn_hash = hashlib.sha256(burn_key.encode("utf-8")).hexdigest()
+
+        need_burn = True
+        if burned_dem_path.exists() and river_manning_chip_path.exists() and burn_meta_path.exists():
+            try:
+                if json.loads(burn_meta_path.read_text(encoding="utf-8")).get("hash") == burn_hash:
+                    need_burn = False
+            except Exception:
+                need_burn = True
+
+        if need_burn:
+            print(
+                f"[{das_id}] Applying safe zero-extrapolation river burning "
+                f"(riv_dph={eff_d:.2f}m, riv_w={eff_w:.0f}m, n={eff_n:.3f}, breach<={eff_breach_m:.1f}m)..."
+            )
+            burn_stats = burn_rivers_safe_into_dem(
+                dem_chip_path=dem_chip_path,
+                rivers_gdf=riv_for_outflows,
+                out_burned_dem_path=burned_dem_path,
+                out_river_manning_path=river_manning_chip_path,
+                max_gorge_breach_m=eff_breach_m,
+            )
+            burn_meta_path.write_text(
+                json.dumps(
+                    {
+                        "hash": burn_hash,
+                        "river_depth_trunk_m": eff_d,
+                        "river_width_trunk_m": eff_w,
+                        "river_manning_n": eff_n,
+                        "gorge_breach_max_m": eff_breach_m,
+                        **burn_stats,
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+            print(
+                f"[{das_id}] Safe river burn complete: burned_px={burn_stats['burned_pixels']:,}, "
+                f"breached_segs={burn_stats['breached_segments']:,}, max_carve={burn_stats['max_carve_m']:.2f}m"
+            )
+        else:
+            print(
+                f"[{das_id}] Reusing cached safe-burned DEM chip "
+                f"(riv_dph={eff_d:.2f}m, riv_w={eff_w:.0f}m, n={eff_n:.3f}, breach<={eff_breach_m:.1f}m)."
+            )
+        dem_for_model = burned_dem_path
 
     # 4. Unified Outflow Boundary Polygon (Issue H3 — IDENTICAL for per-DAS & provincial!)
     # Combines: (a) curated *_outlet.gpkg points, (b) ALL DEM-directed downhill river-perimeter exits,
@@ -596,10 +791,11 @@ def prepare_cluster_clipped_rasters(
 
     # 5. Write Universal Per-DAS Data Catalog with Native CRSs
     das_catalog_path = chip_dir / "catalog.yml"
-    abs_dem_path = dem_chip_path.as_posix()
+    abs_dem_path = dem_for_model.as_posix()
     abs_root = root_dir.as_posix()
     abs_riv_path = rivers_chip_path.as_posix()
     abs_region_path = das_region_path.as_posix()
+    abs_riv_man_path = river_manning_chip_path.as_posix()
 
     lc_file = (root_dir / "data" / "landcover_rbi.tif") if (root_dir / "data" / "landcover_rbi.tif").exists() else (root_dir / "data" / "landcover_100m.tif")
     soil_file = root_dir / "data" / "soil_infiltration_100m.tif"
@@ -658,6 +854,12 @@ landcover:
   driver: raster
   crs: {lc_crs_val}
   nodata: 0
+
+river_manning_chip:
+  path: "{abs_riv_man_path}"
+  data_type: RasterDataset
+  driver: raster
+  crs: {dem_crs_val}
 
 # --- Soil Infiltration Capacity (AMC-III qinf) ---
 soil_infiltration_sumbar:
@@ -729,19 +931,28 @@ def build_sfincs_standalone(
     bws_gauges_gpkg: Optional[str] = None,
     outlet_gpkg: Optional[str] = None,
     chip_res_m: Optional[float] = None,
+    source_dem: Optional[Union[str, Path]] = None,
+    river_profile: str = "silted_alluvial",
+    safe_river_burn: bool = True,
+    max_gorge_breach_m: Optional[float] = None,
+    gorge_breach_max_m: Optional[float] = None,
+    river_depth_trunk_m: Optional[float] = None,
+    river_width_trunk_m: Optional[float] = None,
+    river_manning_n: Optional[float] = None,
 ) -> str:
     """
     Builds the base SFINCS model domain for any specific watershed cluster or unified provincial domain.
-    Incorporates subgrid river burning, rigorous boundary conditioning, and build-time QA.
+    Incorporates safe zero-extrapolation subgrid river burning, optional monotonic gorge breaching,
+    rigorous boundary conditioning, and build-time QA across any Indonesian province.
     """
+    import yaml
+
     model_root = Path(output_dir) / das_id
     model_root.parent.mkdir(parents=True, exist_ok=True)
 
-    # 1. Flexible and strict cluster boundary search (Issue M4)
-    if not os.path.exists(das_clusters_gpkg):
-        cand = Path("data/das_clusters/sumbar_das_cluster.gpkg")
-        if cand.exists():
-            das_clusters_gpkg = str(cand)
+    # 1. Portable cluster boundary resolution (works for Sumbar or any Indonesian province)
+    if not das_clusters_gpkg or str(das_clusters_gpkg).strip().lower() == "auto" or not os.path.exists(das_clusters_gpkg):
+        das_clusters_gpkg = str(find_das_clusters_path(das_clusters_gpkg))
 
     das_gdf = gpd.read_file(das_clusters_gpkg)
     das_geom, resolved_id = find_cluster_geometry(das_gdf, das_id, id_column="ID_Cluster")
@@ -753,8 +964,8 @@ def build_sfincs_standalone(
 
     # Auto-infer flux resolution (dx_m) and DEM chip resolution from config (res / nr_subgrid_pixels)
     res_flux = 80.0
+    cfg_data: Dict[str, Any] = {}
     try:
-        import yaml
         if os.path.exists(config_fn):
             with open(config_fn, "r", encoding="utf-8") as cf:
                 cfg_data = yaml.safe_load(cf) or {}
@@ -776,29 +987,57 @@ def build_sfincs_standalone(
         temp_das_path = temp_das_dir / f"{das_id}.gpkg"
         das_geom.to_file(temp_das_path, driver="GPKG")
 
-    # 3. Spatial Data Chipping & Catalog Preparation
-    print(f"[{das_id}] Preparing optimized spatial data chip ({chip_res_m:.0f}m @ dx={res_flux:.0f}m) and catalog...")
+    # 3. Spatial Data Chipping, Safe River Burning & Catalog Preparation
+    breach_val = gorge_breach_max_m if gorge_breach_max_m is not None else max_gorge_breach_m
+    print(
+        f"[{das_id}] Preparing optimized spatial data chip ({chip_res_m:.0f}m @ dx={res_flux:.0f}m, "
+        f"riv_dph={river_depth_trunk_m if river_depth_trunk_m is not None else river_profile}, "
+        f"breach={breach_val if breach_val is not None else 'auto'}) and catalog..."
+    )
     catalog_to_use, outlet_poly_path = prepare_cluster_clipped_rasters(
         das_id,
         das_geom,
+        source_dem=source_dem,
         chip_res_m=chip_res_m,
         outlet_gpkg=outlet_gpkg,
         dx_m=res_flux,
+        river_profile=river_profile,
+        safe_river_burn=safe_river_burn,
+        max_gorge_breach_m=max_gorge_breach_m,
+        gorge_breach_max_m=gorge_breach_max_m,
+        river_depth_trunk_m=river_depth_trunk_m,
+        river_width_trunk_m=river_width_trunk_m,
+        river_manning_n=river_manning_n,
     )
 
-    # 4. Build SFINCS model using HydroMT CLI
-    hydromt_exe = Path(sys.executable).parent / "hydromt.exe"
-    if not hydromt_exe.exists():
-        hydromt_exe = Path(sys.executable).parent / "hydromt"
-    if not hydromt_exe.exists():
-        hydromt_exe = shutil.which("hydromt") or "hydromt"
+    # 3B. Generate runtime HydroMT config when safe_river_burn=True:
+    #     Removes `datasets_riv` (bypassing hydromt_sfincs 1.2.2's broken interp1d extrapolation)
+    #     and prepends `river_manning_chip` to `datasets_rgh` so exact channel Manning's n is applied.
+    effective_config_fn = config_fn
+    chip_dir = Path(catalog_to_use).parent
+    riv_man_tif = chip_dir / "river_manning_chip.tif"
+    if safe_river_burn and cfg_data and riv_man_tif.exists():
+        import copy
+        runtime_cfg = copy.deepcopy(cfg_data)
+        sbg_cfg = runtime_cfg.get("setup_subgrid")
+        if isinstance(sbg_cfg, dict):
+            sbg_cfg.pop("datasets_riv", None)
+            rgh_list = list(sbg_cfg.get("datasets_rgh") or [])
+            has_riv_man = any(isinstance(d, dict) and d.get("manning") == "river_manning_chip" for d in rgh_list)
+            if not has_riv_man:
+                rgh_list.insert(0, {"manning": "river_manning_chip"})
+            sbg_cfg["datasets_rgh"] = rgh_list
+        runtime_cfg_path = chip_dir / "build_config.yml"
+        runtime_cfg_path.write_text(yaml.safe_dump(runtime_cfg, sort_keys=False), encoding="utf-8")
+        effective_config_fn = str(runtime_cfg_path)
 
+    # 4. Build SFINCS model using HydroMT CLI (cross-platform Windows & Linux/Colab)
     region_arg = f'{{"geom": "{temp_das_path.as_posix()}"}}'
     cmd = [
         sys.executable, "-m", "hydromt.cli.main", "build", "sfincs",
         str(model_root),
         "-r", region_arg,
-        "-i", config_fn,
+        "-i", effective_config_fn,
         "-d", catalog_to_use,
         "-vv"
     ]
@@ -886,15 +1125,18 @@ def _apply_cnb_infiltration_to_case(
     cn_tif: Path,
     initial_sat_frac: float = 0.0,
     ks_recovery_mmhr: float = 0.0,
+    cn_amc_level: Optional[float] = None,
+    cn_amc2_tif: Optional[Path] = None,
+    cn_amc3_tif: Optional[Path] = None,
 ) -> None:
     """
     Replaces constant qinf with verified SFINCS v2.4.0+ Curve Number with Recovery (CNB) binary maps:
       - sfincs.smax : Maximum potential soil retention S_max [m] = (1000/CN - 10) * 0.0254
       - sfincs.seff : Initial effective storage capacity [m] = S_max * (1 - initial_sat_frac)
-                      Default initial_sat_frac=0.0 (seff = S_max) when `cn_tif` already encodes the
-                      target USDA-NRCS antecedent condition (AMC-II for RP2-RP10 or AMC-III via
-                      cn2_to_cn3 for RP25-RP100), preventing double-counting of wet soil saturation
-                      (USDA-NRCS NEH Part 630; SNI 2415:2016; Deltares SFINCS / EPA SWMM).
+                      Default initial_sat_frac=0.0 (seff = S_max) when `cn_tif` or `cn_amc_level`
+                      already encodes the target USDA-NRCS antecedent condition (AMC-I = 1.0,
+                      AMC-II = 2.0, AMC-III = 3.0, or any smooth value in [1.0, 3.0]), preventing
+                      double-counting of wet soil saturation (USDA-NRCS NEH Part 630; SNI 2415:2016).
       - sfincs.ks   : Recovery hydraulic conductivity [mm/hr] (0.0 during single-event storm)
 
     Explicitly deletes sfincs.qinf, gis/qinf.tif, and sfincs.scs so legacy v2.4.0 scsfile bugs
@@ -903,8 +1145,41 @@ def _apply_cnb_infiltration_to_case(
     import rioxarray
     from hydromt_sfincs import workflows
 
-    da_cn = rioxarray.open_rasterio(cn_tif, masked=True).squeeze("band", drop=True)
-    da_cn = da_cn.raster.reproject_like(sf.grid, method="med")
+    lvl = float(np.clip(float(cn_amc_level), 1.0, 3.0)) if cn_amc_level is not None else None
+    src_desc = cn_tif.name
+
+    if lvl is not None and abs(lvl - 2.0) < 1e-4 and cn_amc2_tif is not None and cn_amc2_tif.exists():
+        da_cn = rioxarray.open_rasterio(cn_amc2_tif, masked=True).squeeze("band", drop=True)
+        da_cn = da_cn.raster.reproject_like(sf.grid, method="med")
+        src_desc = f"{cn_amc2_tif.name} (AMC=2.0)"
+    elif lvl is not None and abs(lvl - 3.0) < 1e-4 and cn_amc3_tif is not None and cn_amc3_tif.exists():
+        da_cn = rioxarray.open_rasterio(cn_amc3_tif, masked=True).squeeze("band", drop=True)
+        da_cn = da_cn.raster.reproject_like(sf.grid, method="med")
+        src_desc = f"{cn_amc3_tif.name} (AMC=3.0)"
+    elif lvl is not None and cn_amc2_tif is not None and cn_amc2_tif.exists():
+        da_cn2 = rioxarray.open_rasterio(cn_amc2_tif, masked=True).squeeze("band", drop=True)
+        da_cn2 = da_cn2.raster.reproject_like(sf.grid, method="med")
+        cn2_vals = da_cn2.values.astype(np.float32)
+        valid = np.isfinite(cn2_vals)
+        if lvl > 2.0:
+            if cn_amc3_tif is not None and cn_amc3_tif.exists():
+                da_cn3 = rioxarray.open_rasterio(cn_amc3_tif, masked=True).squeeze("band", drop=True)
+                da_cn3 = da_cn3.raster.reproject_like(sf.grid, method="med")
+                cn3_vals = da_cn3.values.astype(np.float32)
+            else:
+                cn3_vals = np.where(valid, cn2_to_cn3(np.where(valid, cn2_vals, 50.0)), np.nan).astype(np.float32)
+            frac = float(lvl - 2.0)
+            blended = np.where(valid, np.clip(cn2_vals + frac * (cn3_vals - cn2_vals), 1.0, 100.0), np.nan)
+        else:
+            cn1_vals = np.where(valid, cn2_to_cn1(np.where(valid, cn2_vals, 50.0)), np.nan).astype(np.float32)
+            frac = float(lvl - 1.0)
+            blended = np.where(valid, np.clip(cn1_vals + frac * (cn2_vals - cn1_vals), 1.0, 100.0), np.nan)
+        da_cn = da_cn2.copy(data=blended.astype(np.float32))
+        src_desc = f"blended CN (AMC={lvl:.2f})"
+    else:
+        da_cn = rioxarray.open_rasterio(cn_tif, masked=True).squeeze("band", drop=True)
+        da_cn = da_cn.raster.reproject_like(sf.grid, method="med")
+
     da_s_m = (workflows.cn_to_s(da_cn, sf.mask > 0) * 0.0254).astype(np.float32)
 
     if da_s_m.raster.res[1] < 0:
@@ -940,7 +1215,7 @@ def _apply_cnb_infiltration_to_case(
     ]
     inp_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     act_s = smax_arr[mask_arr > 0]
-    print(f"  [CNB] Applied smax/seff/ks from {cn_tif.name} (Smax mean={act_s.mean():.3f}m, initial_sat={initial_sat_frac*100:.0f}%)")
+    print(f"  [CNB] Applied smax/seff/ks from {src_desc} (Smax mean={act_s.mean():.3f}m, ks={ks_recovery_mmhr:.2f}mm/hr)")
 
 
 def _apply_coastal_mhhw_to_case(case_dir: Path, sf: SfincsModel, mhhw_m: float = 0.80) -> int:
@@ -985,6 +1260,139 @@ def _apply_coastal_mhhw_to_case(case_dir: Path, sf: SfincsModel, mhhw_m: float =
     return n_pts
 
 
+def _write_streamed_precip_2d_nc(
+    precip_nc_path: Path,
+    precip_da: xr.DataArray,
+    sf_grid: xr.Dataset,
+    time_coords: pd.DatetimeIndex,
+    tref_dt: pd.Timestamp,
+    arf_factor: float = 1.0,
+    target_chunk_mb: float = 96.0,
+) -> float:
+    """
+    Streams reprojected float32 rainfall forcing into `precip_2d.nc` in small time chunks,
+    keeping peak RAM under ~130 MB even on large watersheds with multi-day storms (e.g., 217 x 1552 x 2055)
+    where loading the full 3D float32/float64 stack exceeds 2.5-7.8 GiB.
+
+    Returns the domain-mean integrated rainfall depth [mm] computed from exact float64 sums
+    accumulated on the target grid during streaming.
+    """
+    import netCDF4
+
+    src_crs = precip_da.raster.crs
+    sample_src = precip_da.isel(time=slice(0, 1)).fillna(np.float32(0.0)).astype(np.float32)
+    if src_crs is not None:
+        sample_src.raster.set_crs(src_crs)
+    sample_out = sample_src.raster.reproject_like(sf_grid, method="nearest")
+
+    y_dim, x_dim = sample_out.raster.dims
+    y_vals = np.asarray(sample_out[y_dim].values, dtype=np.float64)
+    x_vals = np.asarray(sample_out[x_dim].values, dtype=np.float64)
+    ny, nx = len(y_vals), len(x_vals)
+
+    sref_da = sample_out.coords.get("spatial_ref", sf_grid.coords.get("spatial_ref"))
+    sref_val = int(np.asarray(sref_da.values).item()) if sref_da is not None else 0
+    sref_attrs = {
+        k: (v.item() if hasattr(v, "item") else v)
+        for k, v in (sref_da.attrs.items() if sref_da is not None else [])
+    }
+
+    del sample_src, sample_out
+
+    bytes_per_step = max(ny * nx * 4, 1)
+    chunk_steps = max(1, min(32, int((float(target_chunk_mb) * 1024.0 * 1024.0) // bytes_per_step)))
+
+    src_times = pd.to_datetime(precip_da["time"].values) if "time" in precip_da.coords else pd.DatetimeIndex([])
+    src_time_map = {ts: idx for idx, ts in enumerate(src_times)}
+
+    if precip_nc_path.exists():
+        precip_nc_path.unlink()
+
+    tref_str = tref_dt.strftime("%Y-%m-%d %H:%M:%S")
+    time_mins = np.asarray((time_coords - tref_dt).total_seconds() / 60.0, dtype=np.float64)
+    running_sum_2d = np.zeros((ny, nx), dtype=np.float64)
+    zero_2d = np.zeros((ny, nx), dtype=np.float32)
+    arf_f32 = np.float32(arf_factor)
+
+    with netCDF4.Dataset(str(precip_nc_path), "w") as nc:
+        nc.set_fill_off()
+        nc.createDimension("time", len(time_coords))
+        nc.createDimension("y", ny)
+        nc.createDimension("x", nx)
+
+        v_time = nc.createVariable("time", "f8", ("time",), fill_value=np.float64(np.nan))
+        v_time.units = f"minutes since {tref_str}"
+        v_time.calendar = "proleptic_gregorian"
+        v_time[:] = time_mins
+
+        v_y = nc.createVariable("y", "f8", ("y",), fill_value=np.float64(np.nan))
+        v_y[:] = y_vals
+
+        v_x = nc.createVariable("x", "f8", ("x",), fill_value=np.float64(np.nan))
+        v_x[:] = x_vals
+
+        v_sref = nc.createVariable("spatial_ref", "i8", ())
+        v_sref[()] = sref_val
+        for ak, av in sref_attrs.items():
+            v_sref.setncattr(ak, av)
+
+        v_p = nc.createVariable("Precipitation", "f4", ("time", "y", "x"), fill_value=np.float32(np.nan))
+        v_p.units = str(precip_da.attrs.get("units", "mm/hr"))
+        if "long_name" in precip_da.attrs:
+            v_p.long_name = str(precip_da.attrs["long_name"])
+        if "description" in precip_da.attrs:
+            v_p.description = str(precip_da.attrs["description"])
+        v_p.grid_mapping = "spatial_ref"
+        v_p.coordinates = "spatial_ref"
+
+        for t0 in range(0, len(time_coords), chunk_steps):
+            t1 = min(t0 + chunk_steps, len(time_coords))
+            active_out_idx = []
+            active_src_idx = []
+            zero_out_idx = []
+
+            for pos in range(t0, t1):
+                s_idx = src_time_map.get(time_coords[pos])
+                if s_idx is not None:
+                    active_out_idx.append(pos)
+                    active_src_idx.append(s_idx)
+                else:
+                    zero_out_idx.append(pos)
+
+            if active_src_idx:
+                src_chunk = precip_da.isel(time=active_src_idx).fillna(np.float32(0.0)).astype(np.float32)
+                if src_crs is not None:
+                    src_chunk.raster.set_crs(src_crs)
+                reproj_chunk = src_chunk.raster.reproject_like(sf_grid, method="nearest")
+                arr_chunk = np.asarray(reproj_chunk.values, dtype=np.float32)
+                if not arr_chunk.flags.writeable:
+                    arr_chunk = arr_chunk.copy()
+                np.nan_to_num(arr_chunk, nan=0.0, copy=False)
+                if abs(float(arf_factor) - 1.0) > 1e-6:
+                    arr_chunk *= arf_f32
+
+                # Write contiguous slice directly if all steps in chunk are active; else assign per step
+                if len(active_out_idx) == (t1 - t0):
+                    v_p[t0:t1, :, :] = arr_chunk
+                else:
+                    for k, out_i in enumerate(active_out_idx):
+                        v_p[out_i : out_i + 1, :, :] = arr_chunk[k : k + 1]
+
+                running_sum_2d += arr_chunk.sum(axis=0, dtype=np.float64)
+                del src_chunk, reproj_chunk, arr_chunk
+
+            if zero_out_idx:
+                if len(zero_out_idx) == (t1 - t0):
+                    zero_view = np.broadcast_to(zero_2d[None, :, :], (t1 - t0, ny, nx))
+                    v_p[t0:t1, :, :] = zero_view
+                else:
+                    zero_1 = zero_2d[None, :, :]
+                    for out_i in zero_out_idx:
+                        v_p[out_i : out_i + 1, :, :] = zero_1
+
+    return float(running_sum_2d.mean())
+
+
 def prepare_sfincs_direct_rain_forcing(
     das_id: str,
     return_periods: List[str] = ["rp2", "rp5", "rp10", "rp25", "rp50", "rp100"],
@@ -993,17 +1401,19 @@ def prepare_sfincs_direct_rain_forcing(
     data_catalog_fn: Optional[str] = None,
     bws_inflow_hydrographs: Optional[str] = None,
     storm_hours: Optional[int] = 24,
-    recession_hours: Optional[int] = None,  # Auto-scales by basin area (24h <500km2, 36h 500-1500km2, 48h >1500km2)
+    recession_hours: Optional[int] = STANDARD_RECESSION_HOURS,  # Standardized 72 h post-storm drainage (defensible across all Indonesian basins)
     tref: Optional[str] = "20240101 000000",
     tstart: Optional[str] = "20240101 000000",
     amc_scale: float = 1.0,                 # Used only if infiltration_mode='qinf'
     infiltration_mode: str = "cnb",         # 'cnb' (USDA-NRCS smax/seff/ks, v2.0 standard) or 'qinf' (legacy constant)
-    amc_condition: Optional[str] = None,    # Optional explicit 'amc2' or 'amc3' override (None = auto by RP/event)
+    amc_condition: Optional[str] = None,    # Legacy string alias ('amc2'/'amc3'); prefer numeric `cn_amc_level`
+    cn_amc_level: Optional[float] = None,   # Direct numeric soil wetness (1.0=dry, 2.0=normal, 2.5=wet, 3.0=saturated; None=auto)
     ks_recovery_mmhr: float = 0.0,          # CNB recovery hydraulic conductivity [mm/hr] (0.0 for single/continuous storm)
     cn_amc2_tif: str = "data/cn_amc2_100m.tif",
     cn_amc3_tif: str = "data/cn_amc3_100m.tif",
     coastal_mhhw_m: Optional[float] = 0.80, # Coastal MHHW tailwater backwater [m] on msk=2 cells (None/0 disables)
-    apply_arf: bool = False,                # Optional USWB/WMO Areal Reduction Factor for large basins (>100 km2)
+    rainfall_arf: Optional[float] = None,   # Direct numeric areal rainfall multiplier (1.00 = no reduction; 0.75-0.95 = reduced)
+    apply_arf: bool = False,                # Legacy alias: triggers WMO/USWB ARF when rainfall_arf is None
     alpha: float = 0.65,                    # CFL factor (0.65 safe for pluvial-fluvial floods; ~30% faster than 0.50)
     huthresh: float = 0.02,                 # Minimum wet flow depth (m); avoids 1cm hillslope sheet-flow choking CFL dt
     viscosity: int = 0,                     # Disable horizontal eddy viscosity at 40-80m floodplain scale (~10-15% speedup)
@@ -1025,14 +1435,17 @@ def prepare_sfincs_direct_rain_forcing(
     if not base_root.exists():
         raise FileNotFoundError(f"Base model {base_root} not found. Run build_sfincs_standalone first.")
 
-    # Infer active watershed area for dynamic recession duration & optional ARF
+    # Infer active watershed area for dynamic recession duration & optional ARF (grid-only, skip slow subgrid read)
     sf_probe = SfincsModel(root=str(base_root), mode="r")
-    sf_probe.read()
+    sf_probe.read_config()
+    sf_probe.read_grid()
     dx_m = float(sf_probe.config.get("dx", 40.0))
     dy_m = float(sf_probe.config.get("dy", dx_m))
     active_area_km2 = float(np.sum(sf_probe.mask.values > 0) * dx_m * dy_m / 1e6)
+    _release_hydromt_log_handlers(base_root)
+    del sf_probe
 
-    eff_recession = get_dynamic_recession_hours(active_area_km2) if recession_hours is None else int(recession_hours)
+    eff_recession = STANDARD_RECESSION_HOURS if recession_hours is None else int(recession_hours)
 
     for rp in return_periods:
         case_dir = Path(base_model_dir) / f"{das_id}_{rp}"
@@ -1094,12 +1507,22 @@ def prepare_sfincs_direct_rain_forcing(
             f"(Duration: {total_hours}h = {eff_storm_hours}h storm + {eff_recession}h recession)"
         )
 
-        arf_factor = compute_wmo_arf(active_area_km2, duration_hr=float(eff_storm_hours)) if apply_arf else 1.0
-        if apply_arf and arf_factor < 0.999:
-            print(f"[{das_id}][{rp}] Applying WMO/USWB Areal Reduction Factor (ARF = {arf_factor:.3f}) for {active_area_km2:.1f} km² catchment.")
+        if rainfall_arf is not None:
+            arf_factor = float(np.clip(float(rainfall_arf), 0.50, 1.50))
+            if abs(arf_factor - 1.0) > 1e-4:
+                print(f"[{das_id}][{rp}] Applying numeric Areal Rainfall Factor (rainfall_arf = {arf_factor:.3f}).")
+        elif apply_arf:
+            arf_factor = compute_wmo_arf(active_area_km2, duration_hr=float(eff_storm_hours))
+            if arf_factor < 0.999:
+                print(f"[{das_id}][{rp}] Applying WMO/USWB Areal Reduction Factor (ARF = {arf_factor:.3f}) for {active_area_km2:.1f} km² catchment.")
+        else:
+            arf_factor = 1.0
 
         sf = SfincsModel(root=str(base_root), mode="r")
-        sf.read()
+        sf.read_config()
+        sf.read_grid()
+        sf.read_geoms()
+        sf.read_forcing()
 
         # Simulation time configuration
         sf.set_config("tref", eff_tref_str)
@@ -1147,6 +1570,38 @@ def prepare_sfincs_direct_rain_forcing(
         active_event_totals = event_total_arr[active_mask]
         nan_count = int(np.isnan(active_event_totals).sum())
         if nan_count > 0:
+            nan_pct = (nan_count / max(len(active_event_totals), 1)) * 100.0
+            src_valid_2d = np.isfinite(storm_sum_src.values)
+            if nan_pct <= 25.0 and src_valid_2d.any():
+                # Coarse land-masked satellite products (e.g., 0.05 deg CHIRPS) often mask coastal capes/islands
+                # as ocean NaN. Fill coastal border NaNs from the nearest valid land pixel on the coarse source grid
+                # (restoring exact HydroMT interpolate_na behavior without loading multi-GB 3D fine stacks).
+                prev_nan_count = nan_count
+                ny_idx, nx_idx = ndimage.distance_transform_edt(
+                    ~src_valid_2d, return_distances=False, return_indices=True
+                )
+                src_vals = np.asarray(precip_da.values, dtype=np.float32)
+                # Vectorized nearest-land fill across all timesteps (time, y, x)
+                filled_vals = np.where(
+                    np.isfinite(src_vals),
+                    src_vals,
+                    src_vals[:, ny_idx, nx_idx],
+                ).astype(np.float32)
+                precip_da = precip_da.copy(data=filled_vals)
+                if src_crs is not None:
+                    precip_da.raster.set_crs(src_crs)
+                storm_sum_src = precip_da.sum(dim="time", skipna=False).astype(np.float32)
+                if src_crs is not None:
+                    storm_sum_src.raster.set_crs(src_crs)
+                event_total_arr = storm_sum_src.raster.reproject_like(sf.grid, method="nearest").values
+                active_event_totals = event_total_arr[active_mask]
+                nan_count = int(np.isnan(active_event_totals).sum())
+                if nan_count == 0:
+                    print(
+                        f"[{das_id}][{rp}] Repaired {prev_nan_count:,} coastal edge NaN cell(s) "
+                        f"({nan_pct:.2f}% of active domain) from nearest land rainfall pixel (CHIRPS coastal mask fill)."
+                    )
+        if nan_count > 0:
             raise ValueError(f"Rainfall contains {nan_count} NaN values within active model cells! Rainfall data is incomplete.")
 
         zero_rain_count = int((active_event_totals == 0.0).sum())
@@ -1155,56 +1610,75 @@ def prepare_sfincs_direct_rain_forcing(
             print(f"[WARNING] {zero_rain_pct:.2f}% of active catchment cells receive zero rainfall.")
 
         design_depth_mm = float(np.nan_to_num(event_total_arr, nan=0.0).mean() * float(arf_factor))
+        del storm_sum_src, event_total_arr, active_event_totals, active_mask
 
-        # Pad zero-intensity recession timesteps on the compact coarse source grid BEFORE reprojecting
-        # onto the SFINCS grid so peak RAM stays 1x float32 (preventing OOM on 228-hour provincial runs).
+        if bws_inflow_hydrographs and os.path.exists(bws_inflow_hydrographs):
+            print(f"[{das_id}][{rp}] Applying upstream discharge forcing...")
+
+        # Write base case files & config first (skipping slow subgrid re-encoding via fast OS copy)
+        sf.set_config("netamprfile", "precip_2d.nc")
+        sf.set_root(str(case_dir), mode="w+")
+        sf.write_grid()
+        sf.write_geoms()
+        sf.write_forcing()
+        sf.write_states()
+        sf.write_config()
+        sbg_name = sf.config.get("sbgfile", "sfincs_subgrid.nc")
+        src_sbg = base_root / sbg_name
+        if src_sbg.exists():
+            shutil.copy2(src_sbg, case_dir / sbg_name)
+
+        # Stream reprojected float32 rainfall forcing + recession padding directly to precip_2d.nc
         time_coords = pd.date_range(start=tstart_dt, periods=total_hours + 1, freq="1h")
-        precip_src_padded = (
-            precip_da.fillna(np.float32(0.0)) * np.float32(arf_factor)
-        ).reindex(time=time_coords, fill_value=np.float32(0.0)).astype(np.float32)
-        if src_crs is not None:
-            precip_src_padded.raster.set_crs(src_crs)
-
-        precip_padded = precip_src_padded.raster.reproject_like(sf.grid, method="nearest").astype(np.float32)
-        np.nan_to_num(precip_padded.values, nan=0.0, copy=False)
+        tref_dt = pd.to_datetime(eff_tref_str, format="%Y%m%d %H%M%S")
+        integrated_padded_depth_mm = _write_streamed_precip_2d_nc(
+            precip_nc_path=case_dir / "precip_2d.nc",
+            precip_da=precip_da,
+            sf_grid=sf.grid,
+            time_coords=time_coords,
+            tref_dt=tref_dt,
+            arf_factor=arf_factor,
+        )
 
         # Volume Conservation QA Check (Issue C2)
-        integrated_padded_depth_mm = float(precip_padded.sum(dim="time", dtype=np.float64).mean().values)
         vol_diff_pct = abs(design_depth_mm - integrated_padded_depth_mm) / max(design_depth_mm, 1e-5) * 100.0
         if vol_diff_pct > 1.0:
             raise AssertionError(f"Forcing volume check failed: padded rainfall differs from design depth by {vol_diff_pct:.2f}% (> 1%)!")
 
         print(f"[{das_id}][{rp}] Forcing volume check passed: domain-mean design depth = {design_depth_mm:.1f} mm, padded = {integrated_padded_depth_mm:.1f} mm")
 
-        precip_out = precip_padded.rename("precip_2d")
-        y_dim, x_dim = precip_out.raster.dims
-        precip_out = precip_out.rename({y_dim: "y", x_dim: "x"})
-
-        sf.set_forcing(precip_out, name="precip_2d")
-
-        if bws_inflow_hydrographs and os.path.exists(bws_inflow_hydrographs):
-            print(f"[{das_id}][{rp}] Applying upstream discharge forcing...")
-
-        # Write to case directory
-        sf.set_root(str(case_dir), mode="w+")
-        sf.write()
-
         # Infiltration scheme: modern CNB (USDA-NRCS Curve Number with recovery) vs legacy constant qinf
-        # Because cn_amc2_100m.tif (RP2-RP10) and cn_amc3_100m.tif (RP25-RP100, via cn2_to_cn3) ALREADY
-        # encode USDA-NRCS NEH Part 630 / SNI 2415:2016 antecedent moisture (AMC-II vs AMC-III),
-        # initial_sat_frac=0.0 sets seff = S_max(AMC) exactly ONCE without double-counting saturation.
-        if amc_condition is not None and str(amc_condition).strip().lower() in {"amc2", "amc-ii", "2"}:
-            use_amc3 = False
-        elif amc_condition is not None and str(amc_condition).strip().lower() in {"amc3", "amc-iii", "3"}:
-            use_amc3 = True
-        else:
+        # Supports continuous numeric `cn_amc_level` (1.0=dry, 2.0=normal, 2.5=wet, 3.0=saturated)
+        # or auto selection (2.0 for RP2-RP10, 3.0 for RP25-RP100) without double-counting saturation.
+        eff_amc_level: Optional[float] = None
+        if cn_amc_level is not None:
+            eff_amc_level = float(np.clip(float(cn_amc_level), 1.0, 3.0))
+        elif amc_condition is not None:
+            ac = str(amc_condition).strip().lower()
+            if ac in {"amc1", "amc-i", "1"}:
+                eff_amc_level = 1.0
+            elif ac in {"amc2", "amc-ii", "2"}:
+                eff_amc_level = 2.0
+            elif ac in {"amc3", "amc-iii", "3"}:
+                eff_amc_level = 3.0
+        if eff_amc_level is None:
             rp_digits = "".join(ch for ch in str(rp) if ch.isdigit())
             rp_num = int(rp_digits) if rp_digits else 100
-            use_amc3 = rp_num >= 25
-        cn_path = Path(cn_amc3_tif if use_amc3 else cn_amc2_tif)
-        if str(infiltration_mode).lower() == "cnb" and cn_path.exists():
+            eff_amc_level = 3.0 if rp_num >= 25 else 2.0
+
+        cn2_p = Path(cn_amc2_tif)
+        cn3_p = Path(cn_amc3_tif)
+        cn_path = cn3_p if eff_amc_level >= 2.999 else cn2_p
+        if str(infiltration_mode).lower() == "cnb" and (cn_path.exists() or cn2_p.exists()):
             _apply_cnb_infiltration_to_case(
-                case_dir, sf, cn_path, initial_sat_frac=0.0, ks_recovery_mmhr=float(ks_recovery_mmhr)
+                case_dir,
+                sf,
+                cn_path if cn_path.exists() else cn2_p,
+                initial_sat_frac=0.0,
+                ks_recovery_mmhr=float(ks_recovery_mmhr),
+                cn_amc_level=eff_amc_level,
+                cn_amc2_tif=cn2_p if cn2_p.exists() else None,
+                cn_amc3_tif=cn3_p if cn3_p.exists() else None,
             )
         else:
             if str(infiltration_mode).lower() == "cnb":
@@ -1220,9 +1694,186 @@ def prepare_sfincs_direct_rain_forcing(
         if coastal_mhhw_m is not None and float(coastal_mhhw_m) > 0.0:
             _apply_coastal_mhhw_to_case(case_dir, sf, mhhw_m=float(coastal_mhhw_m))
 
+        ds.close()
         _release_hydromt_log_handlers(case_dir)
         _release_hydromt_log_handlers(base_root)
+        del ds, precip_da, sf
+        gc.collect()
         print(f"[{das_id}][{rp}] Case configuration ready at {case_dir}.")
+
+
+DEFAULT_SFINCS_DOCKER_IMAGE = "deltares/sfincs-cpu:sfincs-v2.4.0-Galibier-Release"
+
+
+def is_rp_output_complete(
+    das_id: str,
+    rp: str,
+    output_maps_dir: Union[str, Path] = "outputs",
+) -> bool:
+    """
+    Returns True only when all core final hazard deliverables for `(das_id, rp)` exist
+    and are non-empty (`Flood_Depth.tif`, `FloodHazard_Classes.tif`, `FloodHazard_Index.tif`,
+    and `qa_report.json`), preventing half-written interrupted runs from being falsely skipped.
+    """
+    das_tag = format_output_cluster_id(das_id)
+    rp_tag = format_output_rp(rp)
+    prefix = f"{das_tag}_{rp_tag}"
+    out_dir = Path(output_maps_dir) / das_id / rp
+    if not out_dir.is_dir():
+        return False
+    required_files = [
+        out_dir / f"{prefix}_Flood_Depth.tif",
+        out_dir / f"{prefix}_FloodHazard_Classes.tif",
+        out_dir / f"{prefix}_FloodHazard_Index.tif",
+        out_dir / "qa_report.json",
+    ]
+    return all(p.is_file() and p.stat().st_size > 0 for p in required_files)
+
+
+def filter_pending_rps(
+    das_id: str,
+    return_periods: List[str],
+    output_maps_dir: Union[str, Path] = "outputs",
+    skip_completed: bool = True,
+) -> Tuple[List[str], List[str]]:
+    """
+    Splits `return_periods` into `(pending_rps, completed_rps)` for crash/timeout-safe
+    auto-resume across Google Colab sessions or long local batch runs.
+    """
+    if not skip_completed:
+        return list(return_periods), []
+    pending: List[str] = []
+    completed: List[str] = []
+    for rp in return_periods:
+        if is_rp_output_complete(das_id, rp, output_maps_dir=output_maps_dir):
+            completed.append(rp)
+        else:
+            pending.append(rp)
+    return pending, completed
+
+
+def resolve_sfincs_command(
+    model_dir: Union[str, Path],
+    sfincs_exe: Optional[str] = None,
+    platform: Optional[str] = None,
+    docker_image: Optional[str] = None,
+    udocker_container: Optional[str] = None,
+) -> Tuple[List[str], str]:
+    """
+    Resolves the OS-appropriate SFINCS v2.4.0 solver command across Windows, Linux, and Google Colab:
+      - Windows: prefers native `bin/sfincs.exe` (or `SFINCS_PATH` / `sfincs.exe` on PATH), then Docker.
+      - Linux / Google Colab: NEVER executes `.exe` Windows binaries (preventing `Exec format error`);
+        prefers native Linux `bin/sfincs` / `/usr/local/bin/sfincs` / `sfincs` on PATH, then `udocker`
+        (reusing pre-created container `SFINCS_UDOCKER_CONTAINER` if set, else running
+        `deltares/sfincs-cpu:sfincs-v2.4.0-Galibier-Release`), then `docker`.
+
+    Returns: `(cmd_list, backend_label)` where `backend_label` is `'native'`, `'udocker'`, or `'docker'`.
+    """
+    plat = (platform or sys.platform).lower()
+    is_win = plat.startswith("win")
+    abs_model_dir = os.path.abspath(str(model_dir))
+
+    env_path = os.environ.get("SFINCS_PATH")
+    if is_win:
+        raw_candidates = [
+            sfincs_exe,
+            env_path,
+            str(Path("bin/sfincs.exe").resolve()),
+            str(Path("env-sfincs/Scripts/sfincs.exe").resolve()),
+            "sfincs.exe",
+        ]
+    else:
+        raw_candidates = [
+            sfincs_exe,
+            env_path,
+            str(Path("bin/sfincs").resolve()),
+            "/usr/local/bin/sfincs",
+            "sfincs",
+        ]
+
+    resolved_exe = None
+    for cand in raw_candidates:
+        if not cand:
+            continue
+        cand_str = str(cand).strip()
+        if not cand_str:
+            continue
+        # Guard: never select a Windows PE `.exe` binary on Linux/macOS/Colab!
+        if not is_win and cand_str.lower().endswith(".exe"):
+            continue
+        if os.path.isfile(cand_str):
+            if not is_win and not os.access(cand_str, os.X_OK):
+                try:
+                    os.chmod(cand_str, os.stat(cand_str).st_mode | 0o111)
+                except OSError:
+                    pass
+            resolved_exe = cand_str
+            break
+        which_hit = shutil.which(cand_str)
+        if which_hit and (is_win or not which_hit.lower().endswith(".exe")):
+            resolved_exe = which_hit
+            break
+
+    if resolved_exe:
+        return [resolved_exe], "native"
+
+    eff_image = (
+        docker_image
+        or os.environ.get("SFINCS_DOCKER_IMAGE")
+        or DEFAULT_SFINCS_DOCKER_IMAGE
+    )
+    eff_container = udocker_container or os.environ.get("SFINCS_UDOCKER_CONTAINER")
+    omp_threads = os.environ.get("OMP_NUM_THREADS")
+    omp_flags = ["-e", f"OMP_NUM_THREADS={omp_threads}"] if omp_threads else []
+
+    if shutil.which("udocker"):
+        if eff_container:
+            cmd = [
+                "udocker",
+                "--allow-root",
+                "run",
+                "--workdir=/data",
+                *omp_flags,
+                "-v",
+                f"{abs_model_dir}:/data",
+                str(eff_container),
+            ]
+        else:
+            cmd = [
+                "udocker",
+                "--allow-root",
+                "run",
+                "--rm",
+                "--workdir=/data",
+                *omp_flags,
+                "-v",
+                f"{abs_model_dir}:/data",
+                str(eff_image),
+            ]
+        return cmd, "udocker"
+
+    if shutil.which("docker"):
+        cmd = [
+            "docker",
+            "run",
+            "--rm",
+            *omp_flags,
+            "-v",
+            f"{abs_model_dir}:/data",
+            str(eff_image),
+        ]
+        return cmd, "docker"
+
+    if is_win:
+        raise FileNotFoundError(
+            "No SFINCS simulation solver found! Place native Windows sfincs.exe inside 'bin/sfincs.exe' "
+            "or install Docker."
+        )
+    raise FileNotFoundError(
+        "No Linux/Colab SFINCS solver found! On Google Colab, install udocker and pull "
+        f"'{DEFAULT_SFINCS_DOCKER_IMAGE}' (see notebook/master/000_colab_sfincs_batch_runner.ipynb), "
+        "or place a native Linux executable at 'bin/sfincs'."
+    )
 
 
 def run_sfincs_model(
@@ -1230,30 +1881,36 @@ def run_sfincs_model(
     rp: str,
     base_model_dir: str = "models_sfincs_standalone",
     sfincs_exe: Optional[str] = None,
+    docker_image: Optional[str] = None,
+    udocker_container: Optional[str] = None,
+    skip_if_complete: bool = False,
+    output_maps_dir: Union[str, Path] = "outputs",
 ):
     """
     Executes the SFINCS hydrodynamic simulation engine with live terminal progress bar.
+    Automatically adapts across Windows (`bin/sfincs.exe`), native Linux (`bin/sfincs`),
+    Google Colab (`udocker`), and Docker, and supports optional auto-resume via `skip_if_complete=True`.
     """
     import re
     from tqdm.auto import tqdm
+
+    if skip_if_complete and is_rp_output_complete(das_id, rp, output_maps_dir=output_maps_dir):
+        print(f"[{das_id}][{rp}] [AUTO-RESUME] Final outputs already complete in {Path(output_maps_dir) / das_id / rp}; skipping simulation.")
+        return
 
     model_dir = Path(base_model_dir) / f"{das_id}_{rp}"
     if not model_dir.exists():
         raise FileNotFoundError(f"Model directory {model_dir} not found.")
 
-    candidates = [
-        sfincs_exe,
-        os.environ.get("SFINCS_PATH"),
-        str(Path("bin/sfincs.exe").resolve()),
-        str(Path("bin/sfincs").resolve()),
-        str(Path("env-sfincs/Scripts/sfincs.exe").resolve()),
-        "sfincs.exe",
-        "sfincs",
-    ]
-    resolved_exe = next((cand for cand in candidates if cand and (os.path.exists(cand) or shutil.which(cand) is not None)), None)
+    cmd, backend = resolve_sfincs_command(
+        model_dir=model_dir,
+        sfincs_exe=sfincs_exe,
+        docker_image=docker_image,
+        udocker_container=udocker_container,
+    )
 
     log_path = model_dir / "sfincs_run.log"
-    print(f"[{das_id}][{rp}] Running SFINCS hydrodynamic engine (Logging to {log_path})...")
+    print(f"[{das_id}][{rp}] Running SFINCS hydrodynamic engine via '{backend}' (Logging to {log_path})...")
 
     # Remove stale results file
     map_nc = model_dir / "sfincs_map.nc"
@@ -1262,17 +1919,6 @@ def run_sfincs_model(
             os.remove(map_nc)
         except OSError:
             pass
-
-    if resolved_exe:
-        cmd = [resolved_exe]
-    elif shutil.which("udocker"):
-        abs_path = os.path.abspath(str(model_dir))
-        cmd = ["udocker", "--allow-root", "run", "--rm", "-v", f"{abs_path}:/data", "deltares/sfincs-cpu:latest"]
-    elif shutil.which("docker"):
-        abs_path = os.path.abspath(str(model_dir))
-        cmd = ["docker", "run", "--rm", "-v", f"{abs_path}:/data", "deltares/sfincs-cpu:latest"]
-    else:
-        raise FileNotFoundError("No SFINCS simulation solver found! Please place sfincs.exe inside 'bin/sfincs.exe'.")
 
     env = _env.get_proj_env()
     with open(log_path, "w", encoding="utf-8") as log_file:
@@ -1578,10 +2224,10 @@ def postprocess_sfincs_hazard(
     max_wse_jump_m: float = 1.0,           # Hydraulic-continuity cliff guard: prevents cross-cliff bilinear averaging
     island_mmu_px: Optional[int] = None,   # Optional pixel override; defaults to island_mmu_ha (1.00 ha @ 1:50,000)
     hole_mmu_px: Optional[int] = None,     # Optional pixel override; defaults to hole_mmu_ha (1.00 ha @ 1:50,000)
-    island_mmu_ha: float = 1.0,            # 1:50,000 Kabupaten/Kota MMU: 2mm x 2mm = 1.00 ha (SNI 6502.3:2010; Peraturan BIG No. 18/2021; Perka BNPB No. 02/2012)
+    island_mmu_ha: float = 1.0,            # 1:50,000 Kabupaten/Kota MMU: 2mm x 2mm = 1.00 ha (SNI 6502.3:2010; Peraturan BIG No. 18/2021)
     hole_mmu_ha: float = 1.0,              # 1.00 ha (2mm x 2mm @ 1:50,000 legibility) hydrostatic enclosed void limit
     min_hole_ha: float = 0.09,             # Native 30m x 30m (0.09 ha) sub-DEM pinhole fill (Hawker et al., 2022)
-    mmu_scale: str = "1:50000",            # Official Kabupaten/Kota disaster hazard scale (Perka BNPB No. 02/2012)
+    mmu_scale: str = "1:50000",            # Official Kabupaten/Kota flood hazard scale
     bridge_radius: int = 3,                # 3 px (30m) circular morphological closing matching Indonesian road/embankment widths (10-30m)
     smooth_sigma: float = 1.0,             # 1.0 px (10m) Euclidean signed-distance boundary anti-aliasing (Borgefors, 1986)
     h_connect: float = 0.15,               # 0.15m core depth threshold for hydraulic connectivity bridging (aligned with hmin)
@@ -1600,6 +2246,7 @@ def postprocess_sfincs_hazard(
     high_thresh: float = 1.50,
     rivers_gpkg: Optional[str] = "data/rivers.gpkg",
     tile_size: int = 2048,
+    tuning_meta: Optional[Dict[str, Any]] = None,
 ):
     """
     Downscales SFINCS water levels to high-resolution topography using the EXACT SAME unified
@@ -1640,6 +2287,7 @@ def postprocess_sfincs_hazard(
         high_thresh=high_thresh,
         rivers_gpkg=rivers_gpkg,
         tile_size=tile_size,
+        tuning_meta=tuning_meta,
     )
 
 
@@ -1707,11 +2355,9 @@ def create_sfincs_flood_animation(
     zs_values = da_zs.values
     zb = sanitize_dem_array(da_zb.values) if (da_zb is not None and hasattr(da_zb, "values")) else np.zeros_like(zs_values[0])
 
-    # Cluster boundary mask
-    if not os.path.exists(das_clusters_gpkg):
-        cand = Path("data/das_clusters/sumbar_das_cluster.gpkg")
-        if cand.exists():
-            das_clusters_gpkg = str(cand)
+    # Cluster boundary mask (portable across all Indonesian provinces)
+    if not das_clusters_gpkg or str(das_clusters_gpkg).strip().lower() == "auto" or not os.path.exists(das_clusters_gpkg):
+        das_clusters_gpkg = str(find_das_clusters_path(das_clusters_gpkg))
 
     das_gdf = gpd.read_file(das_clusters_gpkg)
     das_poly_native, _ = find_cluster_geometry(das_gdf, das_id)

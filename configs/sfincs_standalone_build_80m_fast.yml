@@ -1,7 +1,12 @@
 # HydroMT-SFINCS High-Speed National Kabupaten Build Configuration (80m Flux Grid + 10m Subgrid)
+# Portable Across All 38 Indonesian Provinces (Auto-UTM EPSG:32646-32754)
+# NOTE: Dataset keys (`fabdem_sumbar`, etc.) are automatically aliased to ANY province's resolved DEM,
+#       rivers, landcover, and soil infiltration inside `temp/chips/<DAS>/catalog.yml`.
+#       When `SAFE_RIVER_BURN = True` (default v2.3), `build_sfincs_standalone()` pre-burns rivers
+#       safely (zero-extrapolation + optional gorge breaching) and injects `river_manning_chip` automatically.
 # ================================================================================================
 # Delivers ~15x-26x faster runtimes than unmasked 40m grids via polygon masking + CFL scaling (Cost ~ dx^-3)
-# while preserving FULL 10m subgrid hypsometry and 10m output deliverables for 1:50,000 BNPB mapping!
+# while preserving FULL 10m subgrid hypsometry and 10m output deliverables for 1:25,000–1:50,000 flood hazard mapping!
 #
 # Usage:
 #   build_sfincs_standalone(das_id="DAS_106", config_fn="configs/sfincs_standalone_build_80m_fast.yml")

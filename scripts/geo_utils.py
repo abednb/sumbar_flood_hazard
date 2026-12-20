@@ -71,6 +71,9 @@ def resolve_target_crs(target_crs: Optional[str], reference_path: Union[str, Pat
     return f"EPSG:{epsg}" if epsg else crs_obj.to_wkt()
 
 
+STANDARD_RECESSION_HOURS: int = 72
+
+
 def get_dynamic_recession_hours(area_km2: float, min_hours: int = 24) -> int:
     """
     Scales post-storm recession duration to watershed area so flood waves fully drain

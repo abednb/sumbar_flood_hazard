@@ -39,7 +39,7 @@ graph LR
 
 ### 5️⃣ Step 5: Open Notebook and Select the Dedicated Kernel
 * Choose the master notebook matching your target mapping scale:
-  * **Per-DAS / *Kabupaten* (`1:50,000`, `10 m` output, `1.00 ha` MMU)**: [`notebook/master/01_sfincs_flood_hazard_run.ipynb`](../notebook/master/01_sfincs_flood_hazard_run.ipynb)
+  * **Per-DAS / *Kabupaten* (`1:25,000`, `10 m` output, `1.00 ha` MMU)**: [`notebook/master/01_sfincs_flood_hazard_run.ipynb`](../notebook/master/01_sfincs_flood_hazard_run.ipynb)
   * **Unified Provincial Sumatera Barat (`1:250,000`, `30 m` output, `1.56 ha` MMU)**: [`notebook/master/02_sfincs_flood_hazard_sumbar_all.ipynb`](../notebook/master/02_sfincs_flood_hazard_sumbar_all.ipynb)
 * In the top-right corner of the notebook editor, click **Select Kernel**:
   * Choose **Python Environments...** $\rightarrow$ select **`.venv`** (`.\.venv\Scripts\python.exe`).
@@ -138,10 +138,10 @@ When running [`notebook/master/01_sfincs_flood_hazard_run.ipynb`](../notebook/ma
   Binds 24-hour design storm hyetographs (`rainfall_<rp>.nc`) with dynamic zero-rain recession (`24–48 h` per-DAS; `60 h` provincial), applies USDA-NRCS `CNB` Curve Number infiltration (`smaxfile`/`sefffile`/`ksfile`), and sets `+0.80 m` coastal MHHW tidal backwater on coastal domains.
 * **Cell 5 (Step 3) — Run SFINCS Hydrodynamic Simulation Engine**:
   Executes the 2D solver with an interactive terminal progress bar (automatically selecting native `bin/sfincs.exe` or Docker fallback).
-* **Cell 6 (Step 4) — Unified Hydrostatic Post-Processing (15 cm Floor), Scale MMU, Subgrid QA & BNPB Classification**:
-  Runs the memory-safe tiled engine (`flood_core.py`, `< 1.5 GB` RAM) with one-sided cliff-guarded bilinear downscaling (`MAX_WSE_JUMP_M=1.0 m`), removes all pixels below **`MIN_FLOOD_DEPTH_M = 0.15 m` (15 cm)** across Depth, FHI, and Classes, applies pure edge-NaN recovery (`freeboard_m=0.0`, `≤ 80 m`, `bridge_radius=3`), three-tier Van Zuidam slope protection (`5°/8°/15°` protecting RBI rivers), and statutory scale-specific MMU (**`1.00 ha`** @ `1:50,000` per **SNI 6502.3:2010** in `01` vs. **`1.56 ha`** @ `1:250,000` per **SNI 6502.4:2010** in `02`), computes official **Perka BNPB No. 02/2012** classes + continuous **Flood Hazard Index (0 to 1)**, and runs automated subgrid hypsometric QA + QField validation.
+* **Cell 6 (Step 4) — Unified Hydrostatic Post-Processing (15 cm Floor), Scale MMU, Subgrid QA & Flood Hazard Classification**:
+  Runs the memory-safe tiled engine (`flood_core.py`, `< 1.5 GB` RAM) with one-sided cliff-guarded bilinear downscaling (`MAX_WSE_JUMP_M=1.0 m`), removes all pixels below **`MIN_FLOOD_DEPTH_M = 0.15 m` (15 cm)** across Depth, FHI, and Classes, applies pure edge-NaN recovery (`freeboard_m=0.0`, `≤ 80 m`, `bridge_radius=3`), three-tier Van Zuidam slope protection (`5°/8°/15°` protecting RBI rivers), and statutory scale-specific MMU (**`1.00 ha`** under the `1:50,000` MMU standard per **SNI 6502.3:2010** for `1:25,000` / `10 m` output in `01` vs. **`1.56 ha`** @ `1:250,000` per **SNI 6502.4:2010** in `02`), computes 3-tier **Flood Hazard Classes** + continuous **Flood Hazard Index (0 to 1)**, and runs automated subgrid hypsometric QA + QField validation.
 * **Cell 7 (Step 5) — Quick GIS Visualization & QA/QC**:
-  Renders a publication-ready 3-panel verification figure (10m Flood Depth, Continuous FHI, and BNPB 3-Class Map).
+  Renders a publication-ready 3-panel verification figure (10m Flood Depth, Continuous FHI, and 3-Tier Flood Hazard Classes Map).
 * **Cell 8 (Step 6) — Flood Wave Propagation Animation**:
   Compiles dynamic hourly flood wave propagation into an animated looping GIF (`DASXXX_RPYYY_Flood_Animation.gif`).
 
@@ -156,7 +156,7 @@ outputs/DAS_104/rp100/
 ├── DAS104_RP100_Flood_Depth.tif          <- Hydrostatically refined maximum inundation depth (m)
 ├── DAS104_RP100_Flood_Depth_raw.tif      <- Raw unrefined downscaled simulation depth (m)
 ├── DAS104_RP100_FloodHazard_Index.tif    <- Continuous Fuzzy Large Flood Hazard Index (0.0 to 1.0) + .qml
-├── DAS104_RP100_FloodHazard_Classes.tif  <- Perka BNPB No. 02/2012 Classes (1: Rendah, 2: Sedang, 3: Tinggi) + .qml
+├── DAS104_RP100_FloodHazard_Classes.tif  <- Flood Hazard Classes (1: Rendah, 2: Sedang, 3: Tinggi) + .qml
 ├── qa_report.json                        <- Automated roughness, mask/boundary, peak timing & volume QA
 └── survey_validation.json                <- Outlier-screened validation against QField observations
 ```

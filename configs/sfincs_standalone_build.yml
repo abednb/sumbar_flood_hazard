@@ -1,5 +1,9 @@
 # HydroMT-SFINCS Direct Rainfall-on-Grid (Standalone) Build Configuration
-# Designed for Full-Catchment DAS Modeling in Indonesia (Sumatera Barat Baseline)
+# Portable Across All 38 Indonesian Provinces (Auto-UTM EPSG:32646-32754; High-Res 40m / 10m Subgrid)
+# NOTE: Dataset keys (`fabdem_sumbar`, etc.) are automatically aliased to ANY province's resolved DEM,
+#       rivers, landcover, and soil infiltration inside `temp/chips/<DAS>/catalog.yml`.
+#       When `SAFE_RIVER_BURN = True` (default v2.3), `build_sfincs_standalone()` pre-burns rivers
+#       safely (zero-extrapolation + optional gorge breaching) and injects `river_manning_chip` automatically.
 #
 # Physics & Numerics:
 #   - 2D Computational Mesh: 40m regular grid (or 60m–80m for fast national Kabupaten runs)

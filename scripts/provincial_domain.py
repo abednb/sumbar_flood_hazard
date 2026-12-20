@@ -7,7 +7,7 @@ by individual DAS cluster.
 
 Shares the exact same physics, DEM sanitization, river-perimeter outflow detection, major
 caldera lake drainage, cliff-guarded bilinear downscaling, hydrostatic refinement, and
-Perka BNPB No. 02/2012 classification core (`scripts/flood_core.py`) as the per-DAS /
+3-tier Flood Hazard Classification core (`scripts/flood_core.py`) as the per-DAS /
 Kabupaten pipeline (`scripts/sfincs_standalone_pipeline.py`), differing only in target
 spatial raster resolution (30 m provincial vs. 10 m per-DAS).
 
@@ -359,10 +359,10 @@ def postprocess_sfincs_hazard_tiled(
     hmin: float = 0.15,
     reproj_method: str = "bilinear",
     max_wse_jump_m: float = 1.0,
-    island_mmu_ha: float = 1.56,           # 1:250,000 Provinsi digital raster MMU: 0.5mm x 0.5mm = 1.56 ha (SNI 6502.4:2010; Peraturan BIG No. 18/2021; Perka BNPB No. 02/2012)
+    island_mmu_ha: float = 1.56,           # 1:250,000 Provinsi digital raster MMU: 0.5mm x 0.5mm = 1.56 ha (SNI 6502.4:2010; Peraturan BIG No. 18/2021)
     hole_mmu_ha: float = 1.56,             # Symmetric 1.56 ha enclosed hydrostatic void limit @ 1:250,000
     min_hole_ha: float = 0.09,             # Native 30m x 30m (0.09 ha = 1 FABDEM pixel) floor
-    mmu_scale: str = "1:250000",           # Official Provincial disaster hazard scale (Perka BNPB No. 02/2012)
+    mmu_scale: str = "1:250000",           # Official Provincial flood hazard scale
     bridge_radius: int = 3,
     smooth_sigma: float = 1.0,
     h_connect: float = 0.15,
@@ -383,7 +383,7 @@ def postprocess_sfincs_hazard_tiled(
     Memory-safe tiled provincial post-processing delegating directly to the unified engine
     `flood_core.postprocess_sfincs_hazard_unified` — sharing identical hydrodynamics and
     downscaling with per-DAS `postprocess_sfincs_hazard()`, while applying the official
-    Indonesian 1:250,000 Provincial MMU profile (SNI 6502.4:2010 / Perka BNPB No. 02/2012:
+    Indonesian 1:250,000 Provincial MMU profile (SNI 6502.4:2010 / Peraturan BIG No. 18/2021:
     1.56 ha digital raster floor).
     """
     return postprocess_sfincs_hazard_unified(

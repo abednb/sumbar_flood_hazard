@@ -1,27 +1,89 @@
-# Environments & Python Virtualenvs
+# ==============================================================================
+# Python Environments, Caches & Build Artifacts
+# ==============================================================================
 env-*/
 .venv/
-.env
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.coverage
+htmlcov/
 
-# Heavy Spatial Datasets (Google Drive storage)
+# ==============================================================================
+# Secrets & Local Credentials (NEVER push to GitHub)
+# ==============================================================================
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*credentials*.json
+*service_account*.json
+
+# ==============================================================================
+# Project Deliverables, WebGIS, Regulations & Templates (Excluded per User)
+# ==============================================================================
+webgis/
+webgis_deploy/
+webgs_deploy/
+regulation/
+templates/
+deliverables/
+delliverables/
+
+# ==============================================================================
+# Heavy Spatial Datasets (Stored on Google Drive / Cloud Object Storage)
+# ==============================================================================
 data_raw/
-data/*.tif
-data/**/*.tif
-data/*.gpkg
-data/**/*.gpkg
-data/*.nc
-data/**/*.nc
-data/*.aux.xml
-data/**/*.aux.xml
 data/das_clusters/
 data/hillshade_clusters/
 data/modified_das_cluster/
 data/rainfall/
+data/qfield_survey_qcpassed/
+data/tum_gba_kabkot/
+data/*.tif
+data/**/*.tif
+data/*.tiff
+data/**/*.tiff
+data/*.gpkg
+data/**/*.gpkg
+data/*.nc
+data/**/*.nc
+data/*.parquet
+data/**/*.parquet
+data/*.fgb
+data/**/*.fgb
+data/*.shp
+data/**/*.shp
+data/*.shx
+data/**/*.shx
+data/*.dbf
+data/**/*.dbf
+data/*.prj
+data/**/*.prj
+data/*.cpg
+data/**/*.cpg
+data/*.pmtiles
+data/**/*.pmtiles
+data/*.mbtiles
+data/**/*.mbtiles
+data/*.aux.xml
+data/**/*.aux.xml
+data/*.ovr
+data/**/*.ovr
+data/*.jpg
+data/**/*.jpg
+data/*.jpeg
+data/**/*.jpeg
 
-# Model Builds & Simulation Outputs
+# ==============================================================================
+# Model Builds, Simulation Outputs & QA Dumps
+# ==============================================================================
 models_sfincs_standalone/
 outputs_standalone/
 outputs_standalone_audit_baseline/
@@ -31,21 +93,35 @@ models_wflow/
 outputs/
 qc_reports/
 
-# Binaries, Temp, & OS Metadata
+# ==============================================================================
+# Binaries, Temp Files, IDE & OS / Desktop GIS Metadata
+# ==============================================================================
 bin/
 temp/
 archive/
 *.log
+*.tmp
+*.bak
+*.qgd
+*.qgz~
+*.aux.xml
+*.ovr
 .DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
 .ipynb_checkpoints/
 *.ipynb_checkpoints
 
-# Keep directory placeholders
+# ==============================================================================
+# Keep Lightweight Directory Placeholders
+# ==============================================================================
 !data/.gitkeep
 !models_sfincs_standalone/.gitkeep
 !outputs_standalone/.gitkeep
 
-# Regional Cluster Execution Notebooks (Keep master only in GitHub)
+# ==============================================================================
+# Regional Cluster Execution Notebooks (Keep master notebooks only in GitHub)
+# ==============================================================================
 notebook/sumbar2026/
-
-

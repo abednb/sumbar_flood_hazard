@@ -60,7 +60,7 @@ PERKA_COLOR_RGBA = PERKA_COLORMAP_RGBA
 
 def get_perka_discrete_cmap():
     """
-    Returns a matplotlib ListedColormap for discrete Perka BNPB hazard classes:
+    Returns a matplotlib ListedColormap for discrete Flood Hazard Classes (Kelas Bahaya Banjir):
     1: Rendah (#34A853), 2: Sedang (#FBBC05), 3: Tinggi (#EA4335).
     """
     from matplotlib.colors import ListedColormap
@@ -84,8 +84,8 @@ def get_fhi_continuous_cmap():
 
 def write_perka_hazard_qml(out_qml_path: Union[str, Path], hmin: float = 0.15) -> str:
     """
-    Writes a standalone QGIS Layer Style file (.qml) for discrete Perka BNPB hazard classes.
-    Automatically loaded by QGIS when placed alongside hazard_class_perka2012.tif.
+    Writes a standalone QGIS Layer Style file (.qml) for discrete Flood Hazard Classes (Kelas Bahaya Banjir).
+    Automatically loaded by QGIS when placed alongside *_FloodHazard_Classes.tif.
     """
     qml_content = f"""<!DOCTYPE qgis PUBLIC 'http://mrcc.com/qgis.dtd' 'SYSTEM'>
 <qgis version="3.0" styleCategories="AllStyleCategories">
@@ -182,7 +182,7 @@ def classify_depth_array(
     spread: float = 1.75,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
-    Classifies a numpy array of flood depths into BNPB Perka 2/2012 hazard classes (0, 1, 2, 3)
+    Classifies a numpy array of flood depths into 3-tier Flood Hazard Classes (0, 1, 2, 3)
     and computes the continuous Flood Hazard Index (0.0 to 1.0).
 
     Returns
@@ -226,7 +226,7 @@ def classify_perka_bnpb(
     spread: float = 1.75,
 ) -> Tuple[str, Optional[str]]:
     """
-    Classifies a water depth GeoTIFF into BNPB Perka 2/2012 hazard levels and writes
+    Classifies a water depth GeoTIFF into 3-tier Flood Hazard Classes (Kelas Bahaya Banjir) and writes
     the classified hazard raster and continuous Flood Hazard Index raster.
 
     Parameters
@@ -292,9 +292,9 @@ def classify_perka_bnpb(
         dst.write(hazard_class, 1)
         # Embed authoritative 8-bit RGBA color table (Rendah: #34A853, Sedang: #FBBC05, Tinggi: #EA4335)
         dst.write_colormap(1, PERKA_COLORMAP_RGBA)
-        dst.set_band_description(1, f"BNPB Perka 2/2012 Flood Hazard Level (1:Low, 2:Medium, 3:High) [{method} method]")
+        dst.set_band_description(1, f"Kelas Bahaya Banjir / Flood Hazard Level (1:Low, 2:Medium, 3:High) [{method} method]")
         dst.update_tags(
-            standard="Perka BNPB No. 02/2012",
+            standard="Kelas Bahaya Banjir (Rendah/Sedang/Tinggi)",
             method=method,
             hmin=str(hmin),
             low_thresh=str(low_thresh),
@@ -309,7 +309,7 @@ def classify_perka_bnpb(
     # Write companion QGIS layer style (.qml)
     qml_hazard_path = out_path.with_suffix(".qml")
     write_perka_hazard_qml(qml_hazard_path, hmin=hmin)
-    print(f"[OK] Classified BNPB hazard map ({method} mode, hmin={hmin:.2f}m) written to: {out_path}")
+    print(f"[OK] Classified Flood Hazard map ({method} mode, hmin={hmin:.2f}m) written to: {out_path}")
     print(f"[OK] QGIS layer style written to: {qml_hazard_path}")
 
     # 2. Write Continuous Flood Hazard Index GeoTIFF (float32, 0.0 - 1.0)
@@ -330,7 +330,7 @@ def classify_perka_bnpb(
             dst_fhi.write(fhi_masked, 1)
             dst_fhi.set_band_description(1, "Fuzzy Large Flood Hazard Index (0.0 to 1.0)")
             dst_fhi.update_tags(
-                standard="Fuzzy Large FHI calibrated to Perka BNPB No. 02/2012 depth thresholds",
+                standard="Fuzzy Large Flood Hazard Index (0.0-1.0)",
                 hmin=str(hmin),
                 midpoint=str(midpoint),
                 spread=str(spread),

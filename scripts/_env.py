@@ -35,17 +35,20 @@ if proj_dir.exists():
 if gdal_dir.exists():
     os.environ["GDAL_DATA"] = str(gdal_dir)
 
-# Register project bin directory for Windows DLL isolation (SFINCS solver & OpenMP)
-if sys.platform == "win32":
-    bin_path = (ROOT_DIR / "bin").resolve()
-    if bin_path.exists():
-        if hasattr(os, "add_dll_directory"):
-            try:
-                os.add_dll_directory(str(bin_path))
-            except Exception:
-                pass
-        if str(bin_path) not in os.environ.get("PATH", ""):
-            os.environ["PATH"] = str(bin_path) + os.pathsep + os.environ.get("PATH", "")
+# Register project bin directory for solver & shared library isolation (Windows & Linux/Colab)
+bin_path = (ROOT_DIR / "bin").resolve()
+if bin_path.exists():
+    if sys.platform == "win32" and hasattr(os, "add_dll_directory"):
+        try:
+            os.add_dll_directory(str(bin_path))
+        except Exception:
+            pass
+    if str(bin_path) not in os.environ.get("PATH", ""):
+        os.environ["PATH"] = str(bin_path) + os.pathsep + os.environ.get("PATH", "")
+    if sys.platform != "win32":
+        ld_cur = os.environ.get("LD_LIBRARY_PATH", "")
+        if str(bin_path) not in ld_cur:
+            os.environ["LD_LIBRARY_PATH"] = f"{bin_path}:{ld_cur}" if ld_cur else str(bin_path)
 
 
 def get_proj_env() -> dict:

@@ -1,0 +1,144 @@
+# ==============================================================================
+# Sumatera Barat Per-DAS Numeric Fine-Tuning Overrides (Final Production v2.3)
+# ==============================================================================
+# Every fine-tuning knob is a direct physical number with units (zero True/False switches).
+# Post-storm recession is standardized nationally at 72 hours (locked, not tuned per DAS).
+#
+# Healthy coastal Sumbar clusters (DAS_101, 102, 106, 108_A..D, 109, 111, 114) inherit
+# `default_archetype` (`steep_coastal_volcanic`) automatically unless customized below.
+
+region_name: "Sumatera_Barat"
+default_archetype: "steep_coastal_volcanic"
+
+das_overrides:
+  # --- P2 Tier 1: Severe Intermontane Gorge Trapping Remediation ---
+  DAS_103:
+    archetype: "large_intermontane_gorge"
+    grid_res_m: 40
+    river_depth_trunk_m: 2.20
+    river_width_trunk_m: 35.0
+    river_manning_n: 0.035
+    gorge_breach_max_m: 10.0
+    coastal_mhhw_m: 0.00
+    rainfall_arf: 1.00
+    max_wse_jump_m: 0.75
+    rationale: >-
+      Eliminates extrapolation trenches (z_zmin 34m vs 80m DEM) and breaches Batang Mahat
+      gorge dams downstream of Pangkalan Koto Baru & Kapur IX (previously 50.4% trapped, 22.3% >5m).
+
+  DAS_107:
+    archetype: "large_intermontane_gorge"
+    grid_res_m: 40
+    river_depth_trunk_m: 2.20
+    river_width_trunk_m: 35.0
+    river_manning_n: 0.035
+    gorge_breach_max_m: 10.0
+    coastal_mhhw_m: 0.00
+    rainfall_arf: 1.00
+    max_wse_jump_m: 0.75
+    rationale: >-
+      Eliminates extrapolation trenches (z_zmin 21.5m vs 63.5m DEM) and increases Batang Sinamar &
+      Ombilin conveyance (7,718 km2), clearing 45.5% trapping & dry-control false positives.
+
+  # --- P2 Tier 2: Verified Step-B Gorge Breaching & Negative-Pit Remediation ---
+  DAS_104:
+    archetype: "steep_coastal_volcanic"
+    grid_res_m: 40
+    river_depth_trunk_m: 0.80
+    river_width_trunk_m: 22.0
+    river_manning_n: 0.045
+    gorge_breach_max_m: 8.0
+    coastal_mhhw_m: 0.80
+    rainfall_arf: 1.00
+    max_wse_jump_m: 1.00
+    rationale: >-
+      Step-B pilot verified: cuts trapped water -28.8% (-33.8 Mm3), lowers fluvial QField RMSE
+      -27.4% (3.10m -> 2.25m), lifts Senyar CSI (+1.34%) & POD (+0.49%), and preserves coastal Tiku/Kinali.
+
+  DAS_110:
+    archetype: "large_intermontane_gorge"
+    grid_res_m: 40
+    river_depth_trunk_m: 2.00
+    river_width_trunk_m: 30.0
+    river_manning_n: 0.035
+    gorge_breach_max_m: 8.0
+    coastal_mhhw_m: 0.80
+    rainfall_arf: 1.00
+    max_wse_jump_m: 0.75
+    rationale: >-
+      Eliminates severe -100.3m extrapolation chasm in Gunung Tuleh and improves Batang Sumpur /
+      Rao Selatan valley conveyance (previously 6.0-7.8m trapped).
+
+  # --- P2 Tier 3: Pit Cleanup & Standardized 72h Recession ---
+  DAS_112:
+    archetype: "steep_coastal_volcanic"
+    grid_res_m: 40
+    river_depth_trunk_m: 0.80
+    river_width_trunk_m: 22.0
+    river_manning_n: 0.045
+    gorge_breach_max_m: 2.0
+    coastal_mhhw_m: 0.80
+    rainfall_arf: 1.00
+    max_wse_jump_m: 1.00
+    rationale: >-
+      Depths already healthy (p50=0.68m, p95=2.61m); safe burn eliminates the -54.4m Sungai Beremas
+      extrapolation pit and standardized 72h recession clears late-peaking QA.
+
+  # --- Additional 40 m Urban/Gorge & Pure-Inland Clusters ---
+  DAS_102:
+    archetype: "steep_coastal_volcanic"
+    grid_res_m: 40
+    rationale: "Kota Padang urban coastal cluster (40 m high-resolution mesh)."
+
+  DAS_105:
+    archetype: "steep_coastal_volcanic"
+    grid_res_m: 40
+    gorge_breach_max_m: 4.0
+    rationale: "40 m mesh + 4 m breach resolves narrow Batang Anai gorge at Kayu Tanam / Padang Panjang."
+
+  DAS_106:
+    archetype: "steep_coastal_volcanic"
+    grid_res_m: 40
+    rationale: "Padang Pariaman coastal cluster (40 m high-resolution mesh)."
+
+  DAS_108_A:
+    archetype: "steep_coastal_volcanic"
+    grid_res_m: 40
+    rationale: "Pulau Siberut, Mentawai (40 m mesh, wet tropical coastal)."
+
+  DAS_108_B:
+    archetype: "steep_coastal_volcanic"
+    grid_res_m: 40
+    rationale: "Pulau Sipora, Mentawai (40 m mesh, wet tropical coastal)."
+
+  DAS_108_C:
+    archetype: "steep_coastal_volcanic"
+    grid_res_m: 40
+    rationale: "Pulau Pagai Utara, Mentawai (40 m mesh, wet tropical coastal)."
+
+  DAS_108_D:
+    archetype: "steep_coastal_volcanic"
+    grid_res_m: 40
+    rationale: "Pulau Pagai Selatan, Mentawai (40 m mesh, wet tropical coastal)."
+
+  DAS_109:
+    archetype: "steep_coastal_volcanic"
+    grid_res_m: 40
+    coastal_mhhw_m: 0.00
+    rationale: "Kabupaten Solok inland caldera/valley cluster (40 m mesh, no coastal tide)."
+
+  DAS_111:
+    archetype: "steep_coastal_volcanic"
+    grid_res_m: 40
+    rationale: "Kota Pariaman coastal cluster (40 m high-resolution mesh)."
+
+  DAS_113:
+    archetype: "steep_coastal_volcanic"
+    grid_res_m: 40
+    coastal_mhhw_m: 0.00
+    rationale: "Solok Selatan 8,646 km2 inland Batang Hari headwaters (40 m mesh, no coastal tide, standardized 72h recession)."
+
+  DAS_114:
+    archetype: "steep_coastal_volcanic"
+    grid_res_m: 40
+    rationale: "Pesisir Selatan coastal cluster (40 m mesh, standardized 72h recession)."
