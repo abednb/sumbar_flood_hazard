@@ -1824,7 +1824,12 @@ def resolve_sfincs_command(
     )
     eff_container = udocker_container or os.environ.get("SFINCS_UDOCKER_CONTAINER")
     omp_threads = os.environ.get("OMP_NUM_THREADS")
-    omp_flags = ["-e", f"OMP_NUM_THREADS={omp_threads}"] if omp_threads else []
+    omp_wait = os.environ.get("OMP_WAIT_POLICY") or ("PASSIVE" if not is_win else None)
+    omp_flags: List[str] = []
+    if omp_threads:
+        omp_flags.extend(["-e", f"OMP_NUM_THREADS={omp_threads}"])
+    if omp_wait:
+        omp_flags.extend(["-e", f"OMP_WAIT_POLICY={omp_wait}"])
 
     if shutil.which("udocker"):
         if eff_container:
@@ -1921,6 +1926,9 @@ def run_sfincs_model(
             pass
 
     env = _env.get_proj_env()
+    if not sys.platform.startswith("win"):
+        env.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+
     with open(log_path, "w", encoding="utf-8") as log_file:
         proc = subprocess.Popen(
             cmd,
@@ -1943,19 +1951,36 @@ def run_sfincs_model(
         last_pct = 0
         pct_regex = re.compile(r"(\d+)\s*%\s*complete")
 
-        for line in iter(proc.stdout.readline, ""):
-            log_file.write(line)
-            log_file.flush()
+        try:
+            for line in iter(proc.stdout.readline, ""):
+                log_file.write(line)
+                log_file.flush()
 
-            match = pct_regex.search(line)
-            if match:
-                current_pct = int(match.group(1))
-                if current_pct > last_pct:
-                    pbar.update(current_pct - last_pct)
-                    last_pct = current_pct
+                low = line.lower()
+                if "openmp" in low or "threads" in low:
+                    tqdm.write(f"  [SFINCS] {line.strip()}")
 
-        proc.stdout.close()
-        proc.wait()
+                match = pct_regex.search(line)
+                if match:
+                    current_pct = int(match.group(1))
+                    if current_pct > last_pct:
+                        pbar.update(current_pct - last_pct)
+                        last_pct = current_pct
+
+            proc.stdout.close()
+            proc.wait()
+        except KeyboardInterrupt:
+            pbar.close()
+            print(f"\n[INTERRUPTED] Stopping SFINCS subprocess cleanly for [{das_id}][{rp}]...")
+            try:
+                proc.terminate()
+                proc.wait(timeout=5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            raise
 
         if last_pct < 100 and proc.returncode == 0:
             pbar.update(100 - last_pct)

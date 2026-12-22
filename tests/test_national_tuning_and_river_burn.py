@@ -474,6 +474,7 @@ def test_resolve_sfincs_command_linux_skips_exe_and_uses_udocker(tmp_path, monke
     assert not any(arg.lower().endswith(".exe") for arg in cmd)
     assert "--workdir=/data" in cmd
     assert "OMP_NUM_THREADS=8" in cmd
+    assert "OMP_WAIT_POLICY=PASSIVE" in cmd
     assert "--rm" in cmd
     assert DEFAULT_SFINCS_DOCKER_IMAGE in cmd
 
