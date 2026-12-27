@@ -1926,20 +1926,51 @@ def run_sfincs_model(
             pass
 
     env = _env.get_proj_env()
+    use_pty = False
     if not sys.platform.startswith("win"):
         env.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+        try:
+            import errno as _errno
+            import pty as _pty
+            use_pty = True
+        except ImportError:
+            use_pty = False
 
     with open(log_path, "w", encoding="utf-8") as log_file:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=str(model_dir),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-            universal_newlines=True,
-            env=env,
-        )
+        master_fd = None
+        slave_fd = None
+        if use_pty:
+            try:
+                master_fd, slave_fd = _pty.openpty()
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(model_dir),
+                    stdout=slave_fd,
+                    stderr=subprocess.STDOUT,
+                    close_fds=True,
+                    env=env,
+                )
+                os.close(slave_fd)
+                slave_fd = None
+            except OSError:
+                if slave_fd is not None:
+                    os.close(slave_fd)
+                if master_fd is not None:
+                    os.close(master_fd)
+                master_fd = None
+                use_pty = False
+
+        if not use_pty:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(model_dir),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                universal_newlines=True,
+                env=env,
+            )
 
         pbar = tqdm(
             total=100,
@@ -1951,24 +1982,47 @@ def run_sfincs_model(
         last_pct = 0
         pct_regex = re.compile(r"(\d+)\s*%\s*complete")
 
+        def _handle_line(raw_line: str) -> None:
+            nonlocal last_pct
+            clean_line = raw_line.replace("\r", "")
+            log_file.write(clean_line)
+            log_file.flush()
+
+            low = clean_line.lower()
+            if "openmp" in low or "threads" in low:
+                tqdm.write(f"  [SFINCS] {clean_line.strip()}")
+
+            match = pct_regex.search(clean_line)
+            if match:
+                current_pct = int(match.group(1))
+                if current_pct > last_pct:
+                    pbar.update(current_pct - last_pct)
+                    last_pct = current_pct
+
         try:
-            for line in iter(proc.stdout.readline, ""):
-                log_file.write(line)
-                log_file.flush()
-
-                low = line.lower()
-                if "openmp" in low or "threads" in low:
-                    tqdm.write(f"  [SFINCS] {line.strip()}")
-
-                match = pct_regex.search(line)
-                if match:
-                    current_pct = int(match.group(1))
-                    if current_pct > last_pct:
-                        pbar.update(current_pct - last_pct)
-                        last_pct = current_pct
-
-            proc.stdout.close()
-            proc.wait()
+            if use_pty and master_fd is not None:
+                buf = ""
+                while True:
+                    try:
+                        chunk = os.read(master_fd, 4096)
+                    except OSError as exc:
+                        if exc.errno == _errno.EIO:
+                            break  # Normal Linux PTY EOF when child process exits
+                        raise
+                    if not chunk:
+                        break
+                    buf += chunk.decode("utf-8", errors="replace")
+                    while "\n" in buf:
+                        line_part, buf = buf.split("\n", 1)
+                        _handle_line(line_part + "\n")
+                if buf:
+                    _handle_line(buf)
+                proc.wait()
+            else:
+                for line in iter(proc.stdout.readline, ""):
+                    _handle_line(line)
+                proc.stdout.close()
+                proc.wait()
         except KeyboardInterrupt:
             pbar.close()
             print(f"\n[INTERRUPTED] Stopping SFINCS subprocess cleanly for [{das_id}][{rp}]...")
@@ -1981,6 +2035,12 @@ def run_sfincs_model(
                 except Exception:
                     pass
             raise
+        finally:
+            if master_fd is not None:
+                try:
+                    os.close(master_fd)
+                except OSError:
+                    pass
 
         if last_pct < 100 and proc.returncode == 0:
             pbar.update(100 - last_pct)
