@@ -181,8 +181,16 @@ def test_indonesia_archetypes_and_override_precedence(tmp_path):
     assert c104["coastal_mhhw_m"] == pytest.approx(0.80)
     assert c104["max_wse_jump_m"] == pytest.approx(1.00)
 
-    # Verify healthy unlisted Sumbar cluster inherits default_archetype ('steep_coastal_volcanic')
-    c_healthy = resolve_das_tuning("DAS_101", overrides_yml=sumbar_yml)
+    # Verify harmonized DAS_101 resolves to 40 m (matching all 17 Sumbar clusters)
+    c101 = resolve_das_tuning("DAS_101", overrides_yml=sumbar_yml)
+    assert c101["archetype"] == "steep_coastal_volcanic"
+    assert c101["grid_res_m"] == 40
+    assert c101["river_depth_trunk_m"] == pytest.approx(0.80)
+    assert c101["gorge_breach_max_m"] == pytest.approx(0.0)
+    assert c101["recession_hours"] == 72
+
+    # Verify unlisted cluster still inherits default_archetype ('steep_coastal_volcanic', 80 m)
+    c_healthy = resolve_das_tuning("DAS_999_UNLISTED", overrides_yml=sumbar_yml)
     assert c_healthy["archetype"] == "steep_coastal_volcanic"
     assert c_healthy["grid_res_m"] == 80
     assert c_healthy["river_depth_trunk_m"] == pytest.approx(0.80)

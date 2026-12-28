@@ -85,6 +85,11 @@ das_overrides:
       extrapolation pit and standardized 72h recession clears late-peaking QA.
 
   # --- Additional 40 m Urban/Gorge & Pure-Inland Clusters ---
+  DAS_101:
+    archetype: "steep_coastal_volcanic"
+    grid_res_m: 40
+    rationale: "Agam & Pasaman Barat coastal/alluvial cluster harmonized to 40 m high-resolution mesh (100% uniform 40 m across all 17 Sumbar clusters)."
+
   DAS_102:
     archetype: "steep_coastal_volcanic"
     grid_res_m: 40

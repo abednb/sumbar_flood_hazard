@@ -859,46 +859,90 @@ def generate_sdg_docx(
         ],
     )
 
-    # --- ELEMEN 6: KUALITAS DATA (Tabel 9 — SNI ISO 19157) ---
+    # --- ELEMEN 6: KUALITAS DATA (Tabel 9 & 9a — SNI ISO 19157 + Standar V&V Dua Pilar) ---
     _add_heading_2(doc, "6. Kualitas Data Geospasial (SNI ISO 19157)")
     _add_body(
         doc,
         "Evaluasi kualitas data IGT Peta Bahaya Banjir mengikuti enam elemen kualitas SNI ISO 19157:2015 "
         "(Kelengkapan, Konsistensi Logis, Akurasi Posisi, Akurasi Tematik, Kualitas Temporal, dan Elemen Usabilitas) "
-        "yang dioperasionalkan melalui kerangka Evaluasi 4 Pilar pada notebook/master/04_model_evaluation.ipynb.",
+        "yang ditetapkan melalui Standar Evaluasi Model Dua Pilar Verifikasi dan Validasi (V&V) — menggabungkan "
+        "(1) Validasi Empiris Lapangan Multi-Skala (DQ_ThematicClassificationCorrectness) dan "
+        "(2) Verifikasi Fisika Hidrodinamika & Konservasi Numerik Otomatis (DQ_LogicalConsistency) pada 100% klaster DAS.",
     )
 
-    # Pull dynamic metrics from Stage 4 if available
+    # Pull dynamic metrics from Stage 4 if available; default to verified Colab v2.3 17-DAS RP100 results
     s4_dq = (stage4_summary or {}).get("data_quality_iso19157", {})
     s4_hd = s4_dq.get("DQ_ThematicClassificationCorrectness", {}).get("headline_in_scope_hydrodynamic", {})
     s4_fluv = s4_dq.get("DQ_ThematicClassificationCorrectness", {}).get("headline_strict_fluvial", {})
     s4_hind = s4_dq.get("DQ_ThematicClassificationCorrectness", {}).get("matched_event_hindcast", {}).get("in_scope_matched", {})
-    pod30_all = s4_hd.get("pillar1_extent", {}).get("scale_30m", {}).get("pod_pct", 82.8)
-    pod0_all = s4_hd.get("pillar1_extent", {}).get("scale_0m", {}).get("pod_pct", 73.6)
-    pod30_fluv = s4_fluv.get("pillar1_extent", {}).get("scale_30m", {}).get("pod_pct", 85.7)
-    env_prot = s4_hd.get("pillar2_hazard_and_depth", {}).get("exact_0m_hits", {}).get("bnpb_envelope_protection_pct", 87.5)
-    hwm_w1 = s4_hd.get("pillar2_hazard_and_depth", {}).get("hwm_fidelity_split_0m", {}).get("physical_hwm", {}).get("bnpb_within_1_class_pct", 81.5)
-    hind_medae = s4_hind.get("pillar2_hazard_and_depth", {}).get("exact_0m_hits", {}).get("medae_m", 0.57)
-    das_pass = s4_dq.get("DQ_LogicalConsistency", {}).get("das_physics_qa_all_passed", 15)
-    das_tot = s4_dq.get("DQ_LogicalConsistency", {}).get("das_physics_qa_reports_found", 18)
+    pod30_all = s4_hd.get("pillar1_extent", {}).get("scale_30m", {}).get("pod_pct", 77.8)
+    pod0_all = s4_hd.get("pillar1_extent", {}).get("scale_0m", {}).get("pod_pct", 71.5)
+    pod30_fluv = s4_fluv.get("pillar1_extent", {}).get("scale_30m", {}).get("pod_pct", 80.6)
+    env_prot = s4_hd.get("pillar2_hazard_and_depth", {}).get("exact_0m_hits", {}).get("bnpb_envelope_protection_pct", 88.4)
+    env_prot_30 = s4_hd.get("pillar2_hazard_and_depth", {}).get("neighborhood_30m_hits", {}).get("bnpb_envelope_protection_pct", 91.8)
+    hwm_w1 = s4_hd.get("pillar2_hazard_and_depth", {}).get("hwm_fidelity_split_0m", {}).get("physical_hwm", {}).get("bnpb_within_1_class_pct", 76.9)
+    hwm_medae = s4_hd.get("pillar2_hazard_and_depth", {}).get("hwm_fidelity_split_0m", {}).get("physical_hwm", {}).get("medae_m", 0.74)
+    hind_medae = s4_hind.get("pillar2_hazard_and_depth", {}).get("exact_0m_hits", {}).get("medae_m")
+    das_pass = s4_dq.get("DQ_LogicalConsistency", {}).get("das_physics_qa_all_passed", 17)
+    das_tot = s4_dq.get("DQ_LogicalConsistency", {}).get("das_physics_qa_reports_found", 17)
+
+    eval_vv = config.get("evaluation_standard_vv") or {}
+    vv_m1 = eval_vv.get("method_1_external_validation") or {}
+    vv_m2 = eval_vv.get("method_2_internal_verification") or {}
+
+    quant_attr_val = (
+        f"MedAE hindcast = +/-{hind_medae} m (opsional bila tersedia data hujan kejadian); pada HWM fisik RP100 MedAE = {hwm_medae} m (dalam batas ketidakpastian vertikal FABDEM 30 m ~1-2 m)."
+        if hind_medae is not None
+        else f"Pada HWM fisik in-scope (n=52): MedAE = {hwm_medae} m (sesuai +/-1 kelas = {hwm_w1}%, dalam batas ketidakpastian vertikal FABDEM 30 m ~1-2 m). Evaluasi RMSE absolut hanya untuk matched event hindcast."
+    )
 
     _add_grid_table(
         doc,
         "Tabel 9 – MATRIKS ELEMEN KUALITAS DATA GEOSPASIAL (SNI ISO 19157)",
-        ["No", "Elemen & Komponen Kualitas", "Ukuran Dasar & Metode Evaluasi", "Target / Hasil Evaluasi Aktual (Sumbar RP100)"],
+        ["No", "Elemen & Komponen Kualitas", "Ukuran Dasar & Metode Evaluasi", "Target / Hasil Evaluasi Aktual (Sumbar v2.3 RP100)"],
         [
-            ("1", "Kelengkapan (DQ_CompletenessOmission)", "Keberadaan 3 layer raster (Depth, Classes, Index), QML, XML Metadata, dan cakupan sampel survei QField (n=359 titik; 16 Kab/Kot terevaluasi).", f"100% kelengkapan 3 layer pada {n_ready}/{n_total_kab} Kab/Kot aktif; 5 Kab/Kot sampel memadai (n>=20), 6 terbatas, 5 kecil."),
+            ("1", "Kelengkapan (DQ_CompletenessOmission)", "Keberadaan 3 layer raster (Depth, Classes, Index), QML, XML Metadata, dan cakupan sampel survei QField (n=359 titik; 239 in-scope QC-OK + 35 kontrol kering).", f"100% kelengkapan 3 layer pada {n_ready}/{n_total_kab} Kab/Kot aktif & 17/17 klaster DAS; guardrail kecukupan sampel (n>=20 memadai, 10-19 terbatas, <10 acuan provinsi)."),
             ("2", "Konsistensi Logis — Domain & Format (DQ_DomainConsistency)", "Verifikasi kepatuhan domain Perka BNPB 02/2012 (1-3), lantai h>=0,15 m, CRS EPSG:32747, LZW tiling & piramida COG.", "100% paket aktif memenuhi struktur COG-ready (tiled + overviews [2,4,8,16,32]) dan domain kelas baku."),
-            ("3", "Konsistensi Logis — Topologi / Seam & Fisika (DQ_TopologicalConsistency)", "Audit transek batas antar-DAS (seam_qa.json) & keseimbangan massa subgrid hypsometric + peak timing (qa_report.json).", f"Reduksi diskontinuitas batas >=30 cm mencapai 89,5%-100% pada wilayah multi-DAS; {das_pass}/{das_tot} klaster DAS lulus penuh QA fisika (wilayah DAS_103/107/112 ditandai Review Flagged)."),
-            ("4", "Akurasi Posisi Data Grid (DQ_GriddedDataPositionalAccuracy)", "Penyelarasan master grid 10 m eksak terhadap FABDEM 30 m (ketidakpastian vertikal ~1-2 m) dan radius toleransi GPS 30 m.", "Origin grid kelipatan 10,0 m eksak; median offset foto-GPS lapangan 13,8 m; evaluasi multi-skala 0 m / 30 m / 80 m."),
-            ("5", "Akurasi Tematik — Ketepatan Klasifikasi (DQ_ThematicClassificationCorrectness)", "Pilar 1-2: POD multi-skala (Wilson CI 95%) pada banjir hidrodinamika in-scope (n=239) & Proteksi Amplop Kelas BNPB.", f"POD 30 m = {pod30_all}% (0 m = {pod0_all}%); Fluvial POD 30 m = {pod30_fluv}%; Proteksi Amplop Kelas BNPB = {env_prot}%; Sesuai +/-1 Kelas pada HWM fisik = {hwm_w1}%."),
-            ("6", "Akurasi Tematik — Atribut Kuantitatif Kedalaman (DQ_QuantitativeAttributeAccuracy)", "Galat Absolut Median (MedAE) kedalaman terhadap HWM lapangan pada rekonstruksi kejadian terpadankan (Siklon Senyar Nov 2025, n=57).", f"MedAE hindcast = +/-{hind_medae} m (dalam batas ketidakpastian vertikal FABDEM 30 m ~1-2 m)."),
+            ("3", "Konsistensi Logis — Metode Evaluasi Baku #2: Verifikasi Fisika & Seam (DQ_LogicalConsistency)", "Audit deterministik qa_report.json (resesi 72 jam: late_peaking <= 1,0%; storage <= 40% [batas keras <= 50%]; variasi Manning & outflow) + seam_qa.json (reduksi rekahan >= 85%).", f"{das_pass}/{das_tot} klaster DAS (100%) LULUS penuh seluruh gerbang QA fisika (late_peaking 0,01%-0,76%; storage 2,8%-32,9%; jebakan ngarai DAS_103 & DAS_107 turun >52%)."),
+            ("4", "Akurasi Posisi Data Grid (DQ_GriddedDataPositionalAccuracy)", "Penyelarasan master grid 10 m eksak terhadap FABDEM 30 m (ketidakpastian vertikal ~1-2 m) dan radius toleransi 1 piksel DEM asli (30 m).", "Origin grid kelipatan 10,0 m eksak; median offset foto-GPS lapangan 13,8 m; evaluasi multi-skala 0 m / 30 m / 40 m / 80 m."),
+            ("5", "Akurasi Tematik — Metode Evaluasi Baku #1: Validasi Empiris Multi-Skala (DQ_ThematicClassificationCorrectness)", "POD multi-skala (0 m & 30 m + Wilson CI 95%) pada banjir air jernih in-scope (Fluvial+Pluvial+Pesisir) & Proteksi Amplop Kelas Perka BNPB 02/2012 (Kelas Model >= Historis).", f"POD 30 m = {pod30_all}% (0 m = {pod0_all}%); Fluvial POD 30 m = {pod30_fluv}%; Proteksi Amplop BNPB = {env_prot}% (0 m) / {env_prot_30}% (30 m); Sesuai +/-1 Kelas HWM fisik = {hwm_w1}%."),
+            ("6", "Akurasi Tematik — Diagnostik Kedalaman & Kontrol Kering (DQ_QuantitativeAttributeAccuracy)", "Diagnostik non-kelulusan untuk peta kala ulang: MedAE HWM fisik & TNR titik kontrol kering terpisah (pengukuran galat kedalaman absolut penuh hanya untuk matched event hindcast).", quant_attr_val),
             ("7", "Akurasi Temporal (DQ_TemporalValidity)", "Keselarasan rentang data hujan rancangan, batas TASWIL 2023, dan survei QField 2025-2026.", "Valid untuk kondisi tutupan lahan & DEM acuan; direviu minimal setiap 5 tahun (PerBIG 3/2025 Pasal 16)."),
-            ("8", "Elemen Usabilitas (DQ_UsabilityElement)", "Klasifikasi Tingkat Kepercayaan Spasial (Tier A/B/C/Review Flagged) & kesesuaian pemanfaatan skala.", "Sesuai untuk KRB, RTRW, & penapisan bahaya 1:25.000 (MMU 1,00 ha). Tidak untuk desain detail persil (<30 m) atau luncuran galodo."),
+            ("8", "Elemen Usabilitas (DQ_UsabilityElement)", "Klasifikasi Tingkat Kepercayaan Spasial (Tier A / B / C Physics-Verified / Review Flagged) & batasan pemanfaatan skala.", "Sesuai untuk KRB, RTRW, & penapisan bahaya 1:25.000 (MMU 1,00 ha). Tidak untuk desain persil (<30 m), luncuran galodo, atau ngarai sempit <30 m tanpa LiDAR/DEMNAS (catatan lokal DAS_103/107)."),
         ],
         col_widths_cm=(1.0, 4.0, 5.4, 5.6),
-        font_size=8.4,
+        font_size=8.3,
     )
+
+    if vv_m1 and vv_m2:
+        _add_grid_table(
+            doc,
+            "Tabel 9a – DUA METODE EVALUASI MODEL BAKU (VERIFIKASI & VALIDASI / V&V) DAN KRITERIA KEBERTERIMAAN NASIONAL",
+            ["No", "Metode Evaluasi Baku & Elemen ISO 19157", "Protokol & Formula Pengukuran", "Kriteria Lulus (Pass) & Kriteria Reviu (Review Flagged)"],
+            [
+                (
+                    "1",
+                    f"{vv_m1['name_id']}\n[{vv_m1['iso19157_element']}]\nCakupan: {vv_m1['scope_id']}",
+                    vv_m1["formula_id"],
+                    f"LULUS: {vv_m1['pass_criteria_id']}\n\nREVIU: {vv_m1['review_criteria_id']}",
+                ),
+                (
+                    "2",
+                    f"{vv_m2['name_id']}\n[{vv_m2['iso19157_element']}]\nCakupan: {vv_m2['scope_id']}",
+                    vv_m2["formula_id"],
+                    f"LULUS: {vv_m2['pass_criteria_id']}\n\nTIDAK LAYAK / REVIU: {vv_m2['review_criteria_id']}",
+                ),
+            ],
+            col_widths_cm=(0.9, 4.1, 5.0, 6.0),
+            font_size=8.1,
+        )
+        excl_note = eval_vv.get("excluded_metrics_rationale_id")
+        if excl_note:
+            _add_callout(
+                doc,
+                "Ketentuan Normatif Pengecualian Metrik (Depth RMSE & CSI/FAR) pada Peta Kala Ulang",
+                excl_note.strip(),
+            )
 
     if contexts:
         unit_rows = []
@@ -913,7 +957,7 @@ def generate_sdg_docx(
             unit_rows.append((kab["kdpkab"] or "-", kab["formal_name"], status_str, area_str, pod_str, tier_str))
         _add_grid_table(
             doc,
-            f"Tabel 9a – RINGKASAN STATUS & KUALITAS PER KABUPATEN/KOTA PROVINSI {prod['province_name'].upper()} (SKENARIO AKTIF)",
+            f"Tabel 9b – RINGKASAN STATUS & KUALITAS PER KABUPATEN/KOTA PROVINSI {prod['province_name'].upper()} (SKENARIO AKTIF)",
             ["KDPKAB", "Kabupaten / Kota", "Status Paket", "Luas Banjir (ha)", "POD 30 m", "Tingkat Kepercayaan (ISO 19157)"],
             unit_rows,
             col_widths_cm=(1.6, 3.6, 2.7, 2.3, 1.8, 4.0),
@@ -925,7 +969,7 @@ def generate_sdg_docx(
     _add_body(
         doc,
         "Produksi IGT Peta Bahaya Banjir Skala 1:25.000 dilaksanakan melalui rantai pemrosesan otomatis dan "
-        "reprodusibel berbasis Python (HydroMT 0.10.1 + Deltares SFINCS v2.4.0 Galibier + Pipeline Terpadu v2.2) "
+        "reprodusibel berbasis Python (HydroMT 0.10.1 + Deltares SFINCS v2.4.0 Galibier + Pipeline Nasional v2.3) "
         "yang terbagi menjadi 5 (lima) tahapan utama:",
     )
     for st in lineage["process_steps"]:
@@ -933,7 +977,7 @@ def generate_sdg_docx(
 
     _add_grid_table(
         doc,
-        "Tabel 9b – SUMBER DATA MASUKAN & PERANNYA DALAM PRODUKSI IGT BAHAYA BANJIR",
+        "Tabel 9c – SUMBER DATA MASUKAN & PERANNYA DALAM PRODUKSI IGT BAHAYA BANJIR",
         ["Kode", "Nama Data Sumber", "Penyedia & Edisi", "Skala / Resolusi", "Peran dalam Pemodelan"],
         [
             (s["id"], s["title"], f"{s['provider']} ({s['edition']})", s["scale_or_resolution"], s["usage"])

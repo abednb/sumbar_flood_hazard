@@ -68,6 +68,13 @@ def test_config_official_scale_is_25000():
     assert len(cfg["package_layers"]) == 3
     assert "[ISI MANUAL:" in cfg["parties"]["walidata_custodian"]["unit_kerja"]
     assert "[ISI MANUAL:" in cfg["parties"]["produsen_originator"]["unit_kerja"]
+    # Verify formal Top-2 V&V ISO 19157 evaluation standard exists in SSOT YAML
+    vv = cfg["evaluation_standard_vv"]
+    assert vv["method_1_external_validation"]["thresholds"]["pod_30m_tier_a_pct"] == 70.0
+    assert vv["method_1_external_validation"]["thresholds"]["bnpb_envelope_pass_pct"] == 80.0
+    assert vv["method_2_internal_verification"]["thresholds"]["max_late_peaking_pct"] == 1.0
+    assert vv["method_2_internal_verification"]["thresholds"]["target_storage_fraction_pct"] == 40.0
+    assert "Depth RMSE" in vv["excluded_metrics_rationale_id"]
 
 
 def test_end_to_end_igt_governance_xml_stac_and_docx(tmp_path: Path):
@@ -211,9 +218,13 @@ def test_end_to_end_igt_governance_xml_stac_and_docx(tmp_path: Path):
     assert docx_path.exists()
     doc = Document(str(docx_path))
     full_text = "\n".join(p.text for p in doc.paragraphs)
+    table_text = "\n".join(cell.text for tbl in doc.tables for row in tbl.rows for cell in row.cells)
     assert "BAB I. PENDAHULUAN" in full_text
     assert "BAB II. STANDAR DATA GEOSPASIAL" in full_text
     assert "1:25.000" in full_text
     assert "Tabel 1 – GAMBARAN UMUM" in full_text
+    assert "Tabel 9a – DUA METODE EVALUASI MODEL BAKU" in full_text
+    assert "Ketentuan Normatif Pengecualian Metrik" in table_text
+    assert "Depth RMSE" in table_text
     assert "Tabel 12 – PENGIRIMAN DATA GEOSPASIAL" in full_text
-    assert len(doc.tables) >= 14
+    assert len(doc.tables) >= 15
