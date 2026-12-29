@@ -315,3 +315,46 @@ def test_sfincs_timeseries_handle_decodes_corrupt_timemax_and_holds_equilibrium(
         hnd["ds"].close()
 
 
+def test_provincial_seamless_geometry_dissolve_and_master_notebook(tmp_path):
+    """
+    Verifies `load_provincial_geometry()` cleanly dissolves multi-Kabupaten polygons
+    while filtering NaN slivers, and verifies `03_Provinsi_seamless_flood_hazard.ipynb`
+    is valid JSON with clean Python AST syntax.
+    """
+    import json
+    from pathlib import Path
+    import geopandas as gpd
+    from shapely.geometry import box
+    from scripts.mosaic_kabkot_seamless import (
+        build_seamless_provincial_hazard_map,
+        load_provincial_geometry,
+    )
+
+    assert callable(build_seamless_provincial_hazard_map)
+
+    bnd = tmp_path / "kab.gpkg"
+    gpd.GeoDataFrame(
+        [
+            {"WADMKK": "Kab_A", "geometry": box(600000, 9900000, 601000, 9901000)},
+            {"WADMKK": "Kab_B", "geometry": box(601000, 9900000, 602000, 9901000)},
+            {"WADMKK": None, "geometry": box(605000, 9905000, 605100, 9905100)},  # NaN sliver -> must skip
+        ],
+        crs="EPSG:32747",
+    ).to_file(bnd, driver="GPKG")
+
+    name, geom, gdf = load_provincial_geometry("Provinsi Uji", bnd, target_crs="EPSG:32747")
+    assert name == "Provinsi Uji"
+    assert len(gdf) == 1
+    assert geom.area == pytest.approx(2_000_000.0, rel=1e-4)
+
+    nb_path = Path(__file__).resolve().parent.parent / "notebook" / "master" / "03_Provinsi_seamless_flood_hazard.ipynb"
+    assert nb_path.is_file()
+    nb = json.loads(nb_path.read_text(encoding="utf-8"))
+    for idx, cell in enumerate(nb["cells"]):
+        if cell.get("cell_type") == "code":
+            compile("".join(cell.get("source", [])), f"03_Provinsi:cell_{idx}", "exec")
+    joined = "\n".join("".join(c.get("source", [])) for c in nb["cells"] if c.get("cell_type") == "code")
+    assert "build_seamless_provincial_hazard_map" in joined
+    assert 'OUT_PROV_ROOT     = "outputs/Provinsi"' in joined
+
+

@@ -41,7 +41,7 @@ import re
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import geopandas as gpd
 import numpy as np
@@ -876,26 +876,32 @@ def build_seamless_kabkot_hazard_map(
     tile_size: int = 2048,
     build_overviews: bool = True,
     save_naive_baseline: bool = False,
+    preloaded_boundary: Optional[Tuple[str, Any, gpd.GeoDataFrame]] = None,
+    explicit_out_dir: Optional[Union[str, Path]] = None,
+    overview_factors: Optional[Sequence[int]] = None,
 ) -> Dict[str, Any]:
     """
     Generates seamless, COG-ready 1:50,000 (10 m) flood hazard rasters for a single
-    Kabupaten/Kota by compositing all intersecting DAS outputs onto a canonical
-    10 m-snapped EPSG:32747 grid, reconciling internal DAS seams strictly in WSE
-    space inside the narrow seam corridor (`d_seam <= corridor_width_m`), preserving
-    100% of authoritative per-DAS interior pixels (`0.000 m` interior drift!),
-    deriving Flood Hazard Classes & FHI once, and outputting `seam_qa.json`
-    + `survey_validation.json`.
+    Kabupaten/Kota (or dissolved Province when `preloaded_boundary` is supplied) by
+    compositing all intersecting DAS outputs onto a canonical snapped grid,
+    reconciling internal DAS seams strictly in WSE space inside the narrow seam
+    corridor (`d_seam <= corridor_width_m`), preserving 100% of authoritative per-DAS
+    interior pixels (`0.000 m` interior drift!), deriving Flood Hazard Classes & FHI
+    once, and outputting `seam_qa.json` + `survey_validation.json`.
     """
-    canonical_name, kab_geom, kab_gdf = load_kabkot_geometry(
-        kabkot_name=kabkot_name,
-        kabkot_gpkg=kabkot_gpkg,
-        target_crs=target_crs,
-    )
+    if preloaded_boundary is not None:
+        canonical_name, kab_geom, kab_gdf = preloaded_boundary
+    else:
+        canonical_name, kab_geom, kab_gdf = load_kabkot_geometry(
+            kabkot_name=kabkot_name,
+            kabkot_gpkg=kabkot_gpkg,
+            target_crs=target_crs,
+        )
     slug = slugify_kabkot(canonical_name)
     rp_tag = _format_output_rp(rp)
     prefix = f"{slug}_{rp_tag}"
 
-    out_dir = Path(out_kabkot_root) / slug / rp
+    out_dir = Path(explicit_out_dir) if explicit_out_dir is not None else (Path(out_kabkot_root) / slug / rp)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     clusters, internal_seams = discover_intersecting_das(
@@ -1404,7 +1410,7 @@ def build_seamless_kabkot_hazard_map(
 
     # Build internal COG-style multi-resolution overview pyramids for instant QGIS/cloud rendering
     if build_overviews:
-        ov_factors = [2, 4, 8, 16, 32]
+        ov_factors = list(overview_factors) if overview_factors else [2, 4, 8, 16, 32]
         for tif_p, ov_resamp in [
             (depth_tif, Resampling.average),
             (fhi_tif, Resampling.average),
@@ -1493,6 +1499,128 @@ def build_seamless_kabkot_hazard_map(
         "survey_validation_json": str(survey_val_path),
         "seam_qa": seam_qa,
     }
+
+
+def load_provincial_geometry(
+    province_name: str = "Sumatera Barat",
+    boundary_gpkg: Union[str, Path] = "data/boundary_kabkot.gpkg",
+    target_crs: str = "EPSG:32747",
+    filter_col: Optional[str] = "WADMKK",
+) -> Tuple[str, Any, gpd.GeoDataFrame]:
+    """
+    Dissolves all valid administrative polygons in `boundary_gpkg` into a single
+    clean provincial polygon in `target_crs` (filtering NaN sliver features automatically).
+    Portable across all 38 Indonesian provinces.
+    """
+    gdf = gpd.read_file(boundary_gpkg)
+    if filter_col and filter_col in gdf.columns:
+        valid = gdf[gdf[filter_col].notna()].copy()
+        if not valid.empty:
+            gdf = valid
+    if str(gdf.crs) != str(target_crs):
+        gdf = gdf.to_crs(target_crs)
+    geoms = [g.buffer(0) for g in gdf.geometry if g is not None and not g.is_empty]
+    if not geoms:
+        raise ValueError(f"No valid geometries found in {boundary_gpkg}")
+    prov_geom = shapely.unary_union(geoms).buffer(0)
+    prov_gdf = gpd.GeoDataFrame(
+        [{"WADMPR": province_name, "geometry": prov_geom}],
+        crs=target_crs,
+    )
+    return province_name, prov_geom, prov_gdf
+
+
+def build_seamless_provincial_hazard_map(
+    province_name: str = "Sumatera Barat",
+    rp: str = "rp100",
+    outputs_dir: Union[str, Path] = "outputs",
+    out_prov_root: Union[str, Path] = "outputs/Provinsi",
+    boundary_gpkg: Union[str, Path] = "data/boundary_kabkot.gpkg",
+    das_clusters_gpkg: Union[str, Path] = "data/das_clusters/sumbar_das_cluster.gpkg",
+    lake_gpkg: Optional[Union[str, Path]] = "data/lake.gpkg",
+    rivers_gpkg: Optional[Union[str, Path]] = "data/rivers.gpkg",
+    dem_path: Optional[Union[str, Path]] = None,
+    target_crs: str = "EPSG:32747",
+    res_m: float = 10.0,
+    use_raw_input: bool = False,
+    seam_mode: str = "physics_anchored",
+    base_model_dir: Union[str, Path] = "models_sfincs_standalone",
+    corridor_width_m: float = 300.0,
+    diff_scale_m: float = 120.0,
+    max_seam_slope_deg: float = 5.0,
+    hmin: float = 0.15,
+    island_mmu_ha: float = 1.00,
+    hole_mmu_ha: float = 1.00,
+    hillslope_mmu_ha: float = 1.00,
+    min_hole_ha: float = 0.09,
+    bridge_radius: int = 3,
+    smooth_sigma: float = 1.0,
+    max_ext_dist_m: Optional[float] = None,
+    max_slope_deg: float = 8.0,
+    steep_cliff_deg: float = 15.0,
+    hillslope_slope_deg: float = 5.0,
+    max_wse_jump_m: float = 1.0,
+    classification_method: str = "depth",
+    low_thresh: float = 0.76,
+    high_thresh: float = 1.50,
+    tile_size: int = 2048,
+    build_overviews: bool = True,
+    save_naive_baseline: bool = False,
+) -> Dict[str, Any]:
+    """
+    Generates a unified, memory-safe, COG-ready seamless provincial flood hazard map
+    by reconciling ALL intersecting per-DAS cluster outputs across an entire Indonesian
+    province onto a single canonical master grid (`outputs/Provinsi/<rp>/`).
+    """
+    prov_name, prov_geom, prov_gdf = load_provincial_geometry(
+        province_name=province_name,
+        boundary_gpkg=boundary_gpkg,
+        target_crs=target_crs,
+    )
+    out_dir = Path(out_prov_root) / rp
+    ov_factors = [2, 4, 8, 16, 32, 64] if float(res_m) <= 15.0 else [2, 4, 8, 16, 32]
+    res = build_seamless_kabkot_hazard_map(
+        kabkot_name=prov_name,
+        rp=rp,
+        outputs_dir=outputs_dir,
+        out_kabkot_root=out_prov_root,
+        kabkot_gpkg=boundary_gpkg,
+        das_clusters_gpkg=das_clusters_gpkg,
+        lake_gpkg=lake_gpkg,
+        rivers_gpkg=rivers_gpkg,
+        dem_path=dem_path,
+        target_crs=target_crs,
+        res_m=res_m,
+        use_raw_input=use_raw_input,
+        seam_mode=seam_mode,
+        base_model_dir=base_model_dir,
+        corridor_width_m=corridor_width_m,
+        diff_scale_m=diff_scale_m,
+        max_seam_slope_deg=max_seam_slope_deg,
+        hmin=hmin,
+        island_mmu_ha=island_mmu_ha,
+        hole_mmu_ha=hole_mmu_ha,
+        hillslope_mmu_ha=hillslope_mmu_ha,
+        min_hole_ha=min_hole_ha,
+        bridge_radius=bridge_radius,
+        smooth_sigma=smooth_sigma,
+        max_ext_dist_m=max_ext_dist_m,
+        max_slope_deg=max_slope_deg,
+        steep_cliff_deg=steep_cliff_deg,
+        hillslope_slope_deg=hillslope_slope_deg,
+        max_wse_jump_m=max_wse_jump_m,
+        classification_method=classification_method,
+        low_thresh=low_thresh,
+        high_thresh=high_thresh,
+        tile_size=tile_size,
+        build_overviews=build_overviews,
+        save_naive_baseline=save_naive_baseline,
+        preloaded_boundary=(prov_name, prov_geom, prov_gdf),
+        explicit_out_dir=out_dir,
+        overview_factors=ov_factors,
+    )
+    res["province_name"] = prov_name
+    return res
 
 
 # ==============================================================================

@@ -101,7 +101,8 @@ sumbar_flood_hazard/
 │   │   ├── 01_sfincs_flood_hazard_SiklonSenyar.ipynb       # Optional: Per-DAS historical event hindcast
 │   │   ├── 02_sfincs_flood_hazard_sumbar_all.ipynb         # Stage 2: Unified Provincial 30 m (1:250,000)
 │   │   ├── 02_sfincs_flood_hazard_sumbar_SiklonSenyar.ipynb# Optional: Provincial historical event hindcast
-│   │   └── 03_KabupatenKota_seamless_flood_hazard.ipynb    # Stage 3: Seamless per-Kabupaten/Kota mosaic
+│   │   ├── 03_KabupatenKota_seamless_flood_hazard.ipynb    # Stage 3: Seamless per-Kabupaten/Kota mosaic
+│   │   └── 03_Provinsi_seamless_flood_hazard.ipynb         # Stage 3b: Seamless full-Province mosaic (outputs/Provinsi/)
 │   └── sumbar2026/                         # Local Sumbar mass-production notebooks (17 fixed per-DAS all-RP)
 ├── scripts/                                # Core modular Python engine (16 production modules)
 │   ├── _env.py                             # Automatic PROJ/GDAL/DLL environment loader
