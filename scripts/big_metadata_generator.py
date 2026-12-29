@@ -1157,32 +1157,44 @@ def build_iso19115_3_xml(ctx: Dict[str, Any], config: Dict[str, Any]) -> str:
     medae = s4_unit.get("medae_m")
     mbias = s4_unit.get("median_bias_m")
     rmse_local = survey_val.get("depth_rmse_m")
-    hindcast_medae = (
-        s4_prov.get("data_quality_iso19157", {})
-        .get("DQ_ThematicClassificationCorrectness", {})
-        .get("matched_event_hindcast", {})
-        .get("in_scope_matched", {})
-        .get("pillar2_hazard_and_depth", {})
-        .get("exact_0m_hits", {})
-        .get("medae_m")
-    )
+    _dq_iso = (s4_prov.get("data_quality_iso19157") or {})
+    _dq_thm = (_dq_iso.get("DQ_ThematicClassificationCorrectness") or {})
+    _hind_blk = (_dq_thm.get("matched_event_hindcast") or {})
+    _hind_in = (_hind_blk.get("in_scope_matched") or {})
+    _hind_p2 = (_hind_in.get("pillar2_hazard_and_depth") or {})
+    hindcast_medae = (_hind_p2.get("exact_0m_hits") or {}).get("medae_m")
+    _prov_hwm_medae = (
+        (((_dq_thm.get("headline_in_scope_hydrodynamic") or {})
+          .get("pillar2_hazard_and_depth") or {})
+         .get("hwm_fidelity_split_0m") or {})
+        .get("physical_hwm") or {}
+    ).get("medae_m")
+    if hindcast_medae is not None:
+        hind_clause = (
+            f"Pada kalibrasi kejadian historis terpadankan, MedAE kedalaman tercatat sebesar {hindcast_medae} m "
+            f"(berada di dalam rentang ketidakpastian vertikal FABDEM 30 m ~1-2 m)."
+        )
+    else:
+        hind_clause = (
+            f"Diagnostik kedalaman HWM fisik tingkat provinsi: MedAE={_prov_hwm_medae if _prov_hwm_medae is not None else 'N/A'} m "
+            f"(berada di dalam rentang ketidakpastian vertikal FABDEM 30 m ~1-2 m; galat kedalaman absolut penuh hanya untuk matched event hindcast)."
+        )
     depth_acc_txt = (
-        f"Akurasi kedalaman lokal ({kab['formal_name']}, skenario {ctx['scenario_upper']}): "
+        f"Diagnostik kedalaman lokal ({kab['formal_name']}, skenario {ctx['scenario_upper']}): "
         f"MedAE={medae if medae is not None else 'N/A'} m, Bias Median={mbias if mbias is not None else 'N/A'} m"
         f"{f', RMSE survei={rmse_local:.2f} m' if rmse_local is not None else ''}. "
-        f"Catatan ilmiah: skenario hujan rancangan (RP) merupakan amplop probabilistik batas atas; "
-        f"pada kalibrasi kejadian historis terpadankan (Siklon Senyar Nov 2025, n=57), MedAE kedalaman tercatat sebesar {hindcast_medae or 0.57} m "
-        f"(berada di dalam rentang ketidakpastian vertikal FABDEM 30 m ~1-2 m)."
+        f"Catatan ilmiah: skenario hujan rancangan (RP) merupakan amplop probabilistik batas atas (bukan kriteria kelulusan RMSE). "
+        f"{hind_clause}"
     )
     _add_dq_report(
         dq,
         "DQ_QuantitativeAttributeAccuracy",
-        measure_name="Akurasi Atribut Kuantitatif Kedalaman Genangan (MedAE & Bias)",
-        measure_desc="Evaluasi galat absolut median (MedAE) dan bias median kedalaman banjir terhadap pengamatan bekas muka air (HWM) lapangan.",
-        eval_method_desc="Perbandingan nilai kedalaman raster 10 m terhadap data survei QField teraudit dan tolok ukur hindcast Siklon Senyar 2025.",
+        measure_name="Diagnostik Atribut Kuantitatif Kedalaman Genangan (MedAE & Bias)",
+        measure_desc="Evaluasi galat absolut median (MedAE) dan bias median kedalaman banjir terhadap pengamatan bekas muka air (HWM) lapangan (non-kelulusan pada peta kala ulang).",
+        eval_method_desc="Perbandingan diagnostik nilai kedalaman raster 10 m terhadap data survei QField teraudit.",
         eval_datetime=now_utc,
         result_text=depth_acc_txt,
-        quantitative_value=float(medae) if medae is not None else (float(hindcast_medae) if hindcast_medae is not None else None),
+        quantitative_value=float(medae) if medae is not None else (float(hindcast_medae) if hindcast_medae is not None else (float(_prov_hwm_medae) if _prov_hwm_medae is not None else None)),
         quantitative_unit="m",
     )
 

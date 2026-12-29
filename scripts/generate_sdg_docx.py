@@ -871,20 +871,26 @@ def generate_sdg_docx(
     )
 
     # Pull dynamic metrics from Stage 4 if available; default to verified Colab v2.3 17-DAS RP100 results
-    s4_dq = (stage4_summary or {}).get("data_quality_iso19157", {})
-    s4_hd = s4_dq.get("DQ_ThematicClassificationCorrectness", {}).get("headline_in_scope_hydrodynamic", {})
-    s4_fluv = s4_dq.get("DQ_ThematicClassificationCorrectness", {}).get("headline_strict_fluvial", {})
-    s4_hind = s4_dq.get("DQ_ThematicClassificationCorrectness", {}).get("matched_event_hindcast", {}).get("in_scope_matched", {})
-    pod30_all = s4_hd.get("pillar1_extent", {}).get("scale_30m", {}).get("pod_pct", 77.8)
-    pod0_all = s4_hd.get("pillar1_extent", {}).get("scale_0m", {}).get("pod_pct", 71.5)
-    pod30_fluv = s4_fluv.get("pillar1_extent", {}).get("scale_30m", {}).get("pod_pct", 80.6)
-    env_prot = s4_hd.get("pillar2_hazard_and_depth", {}).get("exact_0m_hits", {}).get("bnpb_envelope_protection_pct", 88.4)
-    env_prot_30 = s4_hd.get("pillar2_hazard_and_depth", {}).get("neighborhood_30m_hits", {}).get("bnpb_envelope_protection_pct", 91.8)
-    hwm_w1 = s4_hd.get("pillar2_hazard_and_depth", {}).get("hwm_fidelity_split_0m", {}).get("physical_hwm", {}).get("bnpb_within_1_class_pct", 76.9)
-    hwm_medae = s4_hd.get("pillar2_hazard_and_depth", {}).get("hwm_fidelity_split_0m", {}).get("physical_hwm", {}).get("medae_m", 0.74)
-    hind_medae = s4_hind.get("pillar2_hazard_and_depth", {}).get("exact_0m_hits", {}).get("medae_m")
-    das_pass = s4_dq.get("DQ_LogicalConsistency", {}).get("das_physics_qa_all_passed", 17)
-    das_tot = s4_dq.get("DQ_LogicalConsistency", {}).get("das_physics_qa_reports_found", 17)
+    s4_dq = (stage4_summary or {}).get("data_quality_iso19157") or {}
+    s4_thm = s4_dq.get("DQ_ThematicClassificationCorrectness") or {}
+    s4_hd = s4_thm.get("headline_in_scope_hydrodynamic") or {}
+    s4_fluv = s4_thm.get("headline_strict_fluvial") or {}
+    s4_hind = (s4_thm.get("matched_event_hindcast") or {}).get("in_scope_matched") or {}
+    s4_hd_p1 = s4_hd.get("pillar1_extent") or {}
+    s4_hd_p2 = s4_hd.get("pillar2_hazard_and_depth") or {}
+    s4_fl_p1 = s4_fluv.get("pillar1_extent") or {}
+    pod30_all = (s4_hd_p1.get("scale_30m") or {}).get("pod_pct", 79.1)
+    pod0_all = (s4_hd_p1.get("scale_0m") or {}).get("pod_pct", 72.0)
+    pod30_fluv = (s4_fl_p1.get("scale_30m") or {}).get("pod_pct", 81.6)
+    env_prot = (s4_hd_p2.get("exact_0m_hits") or {}).get("bnpb_envelope_protection_pct", 87.8)
+    env_prot_30 = (s4_hd_p2.get("neighborhood_30m_hits") or {}).get("bnpb_envelope_protection_pct", 91.8)
+    hwm_phys = (s4_hd_p2.get("hwm_fidelity_split_0m") or {}).get("physical_hwm") or {}
+    hwm_w1 = hwm_phys.get("bnpb_within_1_class_pct", 77.4)
+    hwm_medae = hwm_phys.get("medae_m", 0.74)
+    hind_medae = ((s4_hind.get("pillar2_hazard_and_depth") or {}).get("exact_0m_hits") or {}).get("medae_m")
+    s4_lc = s4_dq.get("DQ_LogicalConsistency") or {}
+    das_pass = s4_lc.get("das_physics_qa_all_passed", 17)
+    das_tot = s4_lc.get("das_physics_qa_reports_found", 17)
 
     eval_vv = config.get("evaluation_standard_vv") or {}
     vv_m1 = eval_vv.get("method_1_external_validation") or {}
