@@ -193,8 +193,11 @@ def test_field_only_evaluation_and_export_with_v3_fields_and_south_up_raster(tmp
     assert in_p1["scale_0m"]["hits"] == 1 and in_p1["scale_0m"]["pod_pct"] == 50.0
     assert in_p1["scale_30m"]["hits"] == 2 and in_p1["scale_30m"]["pod_pct"] == 100.0
 
-    # Check Bandang/Galodo separated properly
-    assert res["strata_results"]["bandang_galodo_advisory"]["n_wet"] == 1
+    # Check Bandang/Galodo completely excluded from accuracy strata (strictly fluvial-only evaluation)
+    assert "bandang_galodo_advisory" not in res["strata_results"]
+    assert "bandang_galodo_advisory" not in set(res["stratum_df"]["stratum_key"])
+    assert res["strata_results"]["fluvial_qc_ok"]["n_wet"] == 2
+    assert res["metadata_summary"]["survey_audit"]["non_fluvial_points_excluded"] == 1
 
     # Check QField v3 flood_frequency proxy parsed automatically
     freq_proxy = res["strata_results"]["in_scope_qc_ok"]["pillar2_hazard_and_depth"]["return_period_frequency_proxy"]

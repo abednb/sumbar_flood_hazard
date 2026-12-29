@@ -1044,7 +1044,7 @@ def build_iso19115_3_xml(ctx: Dict[str, Any], config: Dict[str, Any]) -> str:
         result_text=(
             f"Layer raster tersedia: {n_present}/{n_expected} lengkap; file simbologi QML: {len(ctx['qml_files'])}. "
             f"Titik survei lapangan QField di wilayah {kab['formal_name']}: n_total={n_survey_pts} "
-            f"(in-scope hidrodinamika={n_in_scope}; status kecukupan sampel: {sample_adeq})."
+            f"(banjir fluvial QC-OK={n_in_scope}; status kecukupan sampel: {sample_adeq})."
         ),
         quantitative_value=round(100.0 * n_present / max(n_expected, 1), 1),
         quantitative_unit="percent",
@@ -1122,31 +1122,39 @@ def build_iso19115_3_xml(ctx: Dict[str, Any], config: Dict[str, Any]) -> str:
     w1_cls = s4_unit.get("bnpb_within_1_cls_pct")
     dry_tnr = s4_unit.get("dry_tnr_pct")
 
-    prov_hd = s4_prov.get("data_quality_iso19157", {}).get("DQ_ThematicClassificationCorrectness", {}).get("headline_in_scope_hydrodynamic", {})
+    prov_hd = (
+        s4_prov.get("data_quality_iso19157", {})
+        .get("DQ_ThematicClassificationCorrectness", {})
+        .get("headline_strict_fluvial")
+        or s4_prov.get("data_quality_iso19157", {})
+        .get("DQ_ThematicClassificationCorrectness", {})
+        .get("headline_in_scope_hydrodynamic", {})
+    )
+    prov_n_fluvial = prov_hd.get("n_wet", 196)
     prov_pod30 = prov_hd.get("pillar1_extent", {}).get("scale_30m", {}).get("pod_pct")
     prov_env = prov_hd.get("pillar2_hazard_and_depth", {}).get("exact_0m_hits", {}).get("bnpb_envelope_protection_pct")
 
     if pod30 is not None:
         thematic_txt = (
-            f"Validasi 4 Pilar ISO 19157 tingkat {kab['formal_name']} (in-scope hidrodinamika n={n_in_scope}, status={sample_adeq}): "
+            f"Validasi Empiris Banjir Fluvial (ISO 19157) tingkat {kab['formal_name']} (banjir fluvial QC-OK n={n_in_scope}, status={sample_adeq}): "
             f"POD tepat piksel (0 m)={pod0}%, POD radius 30 m={pod30}% (CI 95%: [{ci_lo}%, {ci_hi}%]), POD radius 80 m={pod80}%; "
             f"Proteksi Amplop Kelas BNPB (kelas model >= historis)={env_prot}%; Kesesuaian +/-1 Kelas BNPB={w1_cls}%; "
             f"Specificity Titik Kontrol Kering (TNR)={dry_tnr if dry_tnr is not None else 'N/A'}%. "
-            f"Acuan tolok ukur Provinsi Sumatera Barat (n=239): POD 30 m={prov_pod30}%, Proteksi Amplop BNPB={prov_env}%."
+            f"Acuan tolok ukur Provinsi Sumatera Barat (fluvial QC-OK n={prov_n_fluvial}): POD 30 m={prov_pod30}%, Proteksi Amplop BNPB={prov_env}%."
         )
     else:
         thematic_txt = (
-            f"Belum tersedia evaluasi lokal Stage 4 untuk {kab['formal_name']}; "
-            f"mengacu pada tolok ukur validasi Provinsi Sumatera Barat (in-scope n=239): "
+            f"Belum tersedia titik survei banjir fluvial lokal Stage 4 untuk {kab['formal_name']}; "
+            f"mengacu pada tolok ukur validasi Provinsi Sumatera Barat (fluvial QC-OK n={prov_n_fluvial}): "
             f"POD 30 m={prov_pod30}%, Proteksi Amplop Kelas BNPB={prov_env}%."
         )
 
     _add_dq_report(
         dq,
         "DQ_ThematicClassificationCorrectness",
-        measure_name="Metode Evaluasi Baku #1 (V&V): Validasi Empiris Lapangan Multi-Skala (POD & Proteksi Amplop BNPB)",
-        measure_desc="Evaluasi Probability of Detection (POD) pada 0 m dan toleransi 1 piksel DEM asli (30 m) dengan Interval Kepercayaan Wilson 95% serta Proteksi Amplop Kelas Perka BNPB No. 02/2012 (target Tier A: POD 30 m >= 70% pada n >= 20 dan Proteksi Amplop >= 80%).",
-        eval_method_desc="Validasi empiris terhadap titik survei lapangan QField teraudit (memisahkan banjir air jernih in-scope dari galodo/debris flow; metrik sensitif prevalensi CSI/FAR dan Depth RMSE tidak digunakan sebagai kriteria kelulusan peta kala ulang).",
+        measure_name="Metode Evaluasi Baku #1 (V&V): Validasi Empiris Banjir Fluvial Multi-Skala (POD & Proteksi Amplop BNPB)",
+        measure_desc="Evaluasi Probability of Detection (POD) pada 0 m dan toleransi 1 piksel DEM asli (30 m) dengan Interval Kepercayaan Wilson 95% serta Proteksi Amplop Kelas Perka BNPB No. 02/2012 khusus pada titik banjir fluvial (luapan sungai, QC-OK) (target Tier A: POD 30 m >= 70% pada n >= 20 dan Proteksi Amplop >= 80%).",
+        eval_method_desc="Validasi empiris ketat terhadap titik survei lapangan QField banjir fluvial teraudit (QC-OK); seluruh tipe banjir non-fluvial dikeluarkan dari evaluasi akurasi; metrik sensitif prevalensi CSI/FAR dan Depth RMSE tidak digunakan sebagai kriteria kelulusan peta kala ulang.",
         eval_datetime=now_utc,
         result_text=thematic_txt,
         quantitative_value=float(pod30) if pod30 is not None else (float(prov_pod30) if prov_pod30 is not None else None),

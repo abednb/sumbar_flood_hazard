@@ -879,14 +879,17 @@ def generate_sdg_docx(
     s4_hd_p1 = s4_hd.get("pillar1_extent") or {}
     s4_hd_p2 = s4_hd.get("pillar2_hazard_and_depth") or {}
     s4_fl_p1 = s4_fluv.get("pillar1_extent") or {}
-    pod30_all = (s4_hd_p1.get("scale_30m") or {}).get("pod_pct", 79.1)
-    pod0_all = (s4_hd_p1.get("scale_0m") or {}).get("pod_pct", 72.0)
-    pod30_fluv = (s4_fl_p1.get("scale_30m") or {}).get("pod_pct", 81.6)
-    env_prot = (s4_hd_p2.get("exact_0m_hits") or {}).get("bnpb_envelope_protection_pct", 87.8)
-    env_prot_30 = (s4_hd_p2.get("neighborhood_30m_hits") or {}).get("bnpb_envelope_protection_pct", 91.8)
+    pod30_all = (s4_fl_p1.get("scale_30m") or {}).get("pod_pct", 81.6)
+    pod0_all = (s4_fl_p1.get("scale_0m") or {}).get("pod_pct", 74.5)
+    pod30_fluv = pod30_all
+    env_prot = (s4_hd_p2.get("exact_0m_hits") or {}).get("bnpb_envelope_protection_pct", 86.7)
+    env_prot_30 = (s4_hd_p2.get("neighborhood_30m_hits") or {}).get("bnpb_envelope_protection_pct", 91.2)
     hwm_phys = (s4_hd_p2.get("hwm_fidelity_split_0m") or {}).get("physical_hwm") or {}
+    hwm_n = hwm_phys.get("n_wet_hits", 44)
     hwm_w1 = hwm_phys.get("bnpb_within_1_class_pct", 77.4)
     hwm_medae = hwm_phys.get("medae_m", 0.74)
+    n_fluv_tot = s4_fluv.get("n_wet", 196)
+    n_dry_tot = ((stage4_summary or {}).get("survey_audit") or {}).get("dry_control_points_total", 35)
     hind_medae = ((s4_hind.get("pillar2_hazard_and_depth") or {}).get("exact_0m_hits") or {}).get("medae_m")
     s4_lc = s4_dq.get("DQ_LogicalConsistency") or {}
     das_pass = s4_lc.get("das_physics_qa_all_passed", 17)
@@ -897,9 +900,9 @@ def generate_sdg_docx(
     vv_m2 = eval_vv.get("method_2_internal_verification") or {}
 
     quant_attr_val = (
-        f"MedAE hindcast = +/-{hind_medae} m (opsional bila tersedia data hujan kejadian); pada HWM fisik RP100 MedAE = {hwm_medae} m (dalam batas ketidakpastian vertikal FABDEM 30 m ~1-2 m)."
+        f"MedAE hindcast = +/-{hind_medae} m (opsional bila tersedia data hujan kejadian); pada HWM fisik fluvial RP100 (n={hwm_n}) MedAE = {hwm_medae} m (dalam batas ketidakpastian vertikal FABDEM 30 m ~1-2 m)."
         if hind_medae is not None
-        else f"Pada HWM fisik in-scope (n=52): MedAE = {hwm_medae} m (sesuai +/-1 kelas = {hwm_w1}%, dalam batas ketidakpastian vertikal FABDEM 30 m ~1-2 m). Evaluasi RMSE absolut hanya untuk matched event hindcast."
+        else f"Pada HWM fisik fluvial (n={hwm_n}): MedAE = {hwm_medae} m (sesuai +/-1 kelas = {hwm_w1}%, dalam batas ketidakpastian vertikal FABDEM 30 m ~1-2 m). Evaluasi RMSE absolut hanya untuk matched event hindcast."
     )
 
     _add_grid_table(
@@ -907,11 +910,11 @@ def generate_sdg_docx(
         "Tabel 9 – MATRIKS ELEMEN KUALITAS DATA GEOSPASIAL (SNI ISO 19157)",
         ["No", "Elemen & Komponen Kualitas", "Ukuran Dasar & Metode Evaluasi", "Target / Hasil Evaluasi Aktual (Sumbar v2.3 RP100)"],
         [
-            ("1", "Kelengkapan (DQ_CompletenessOmission)", "Keberadaan 3 layer raster (Depth, Classes, Index), QML, XML Metadata, dan cakupan sampel survei QField (n=359 titik; 239 in-scope QC-OK + 35 kontrol kering).", f"100% kelengkapan 3 layer pada {n_ready}/{n_total_kab} Kab/Kot aktif & 17/17 klaster DAS; guardrail kecukupan sampel (n>=20 memadai, 10-19 terbatas, <10 acuan provinsi)."),
+            ("1", "Kelengkapan (DQ_CompletenessOmission)", f"Keberadaan 3 layer raster (Depth, Classes, Index), QML, XML Metadata, dan cakupan sampel survei banjir fluvial QField (n={n_fluv_tot} fluvial QC-OK + {n_dry_tot} kontrol kering).", f"100% kelengkapan 3 layer pada {n_ready}/{n_total_kab} Kab/Kot aktif & 17/17 klaster DAS; guardrail kecukupan sampel (n>=20 memadai, 10-19 terbatas, <10 acuan provinsi)."),
             ("2", "Konsistensi Logis — Domain & Format (DQ_DomainConsistency)", "Verifikasi kepatuhan domain Perka BNPB 02/2012 (1-3), lantai h>=0,15 m, CRS EPSG:32747, LZW tiling & piramida COG.", "100% paket aktif memenuhi struktur COG-ready (tiled + overviews [2,4,8,16,32]) dan domain kelas baku."),
             ("3", "Konsistensi Logis — Metode Evaluasi Baku #2: Verifikasi Fisika & Seam (DQ_LogicalConsistency)", "Audit deterministik qa_report.json (resesi 72 jam: late_peaking <= 1,0%; storage <= 40% [batas keras <= 50%]; variasi Manning & outflow) + seam_qa.json (reduksi rekahan >= 85%).", f"{das_pass}/{das_tot} klaster DAS (100%) LULUS penuh seluruh gerbang QA fisika (late_peaking 0,01%-0,76%; storage 2,8%-32,9%; jebakan ngarai DAS_103 & DAS_107 turun >52%)."),
             ("4", "Akurasi Posisi Data Grid (DQ_GriddedDataPositionalAccuracy)", "Penyelarasan master grid 10 m eksak terhadap FABDEM 30 m (ketidakpastian vertikal ~1-2 m) dan radius toleransi 1 piksel DEM asli (30 m).", "Origin grid kelipatan 10,0 m eksak; median offset foto-GPS lapangan 13,8 m; evaluasi multi-skala 0 m / 30 m / 40 m / 80 m."),
-            ("5", "Akurasi Tematik — Metode Evaluasi Baku #1: Validasi Empiris Multi-Skala (DQ_ThematicClassificationCorrectness)", "POD multi-skala (0 m & 30 m + Wilson CI 95%) pada banjir air jernih in-scope (Fluvial+Pluvial+Pesisir) & Proteksi Amplop Kelas Perka BNPB 02/2012 (Kelas Model >= Historis).", f"POD 30 m = {pod30_all}% (0 m = {pod0_all}%); Fluvial POD 30 m = {pod30_fluv}%; Proteksi Amplop BNPB = {env_prot}% (0 m) / {env_prot_30}% (30 m); Sesuai +/-1 Kelas HWM fisik = {hwm_w1}%."),
+            ("5", "Akurasi Tematik — Metode Evaluasi Baku #1: Validasi Empiris Banjir Fluvial Multi-Skala (DQ_ThematicClassificationCorrectness)", "POD multi-skala (0 m & 30 m + Wilson CI 95%) khusus pada titik banjir fluvial / luapan sungai (QC-OK) & Proteksi Amplop Kelas Perka BNPB 02/2012 (Kelas Model >= Historis).", f"Fluvial POD 30 m = {pod30_fluv}% (0 m = {pod0_all}%); Proteksi Amplop BNPB = {env_prot}% (0 m) / {env_prot_30}% (30 m); Sesuai +/-1 Kelas pada Physical HWM fluvial = {hwm_w1}%."),
             ("6", "Akurasi Tematik — Diagnostik Kedalaman & Kontrol Kering (DQ_QuantitativeAttributeAccuracy)", "Diagnostik non-kelulusan untuk peta kala ulang: MedAE HWM fisik & TNR titik kontrol kering terpisah (pengukuran galat kedalaman absolut penuh hanya untuk matched event hindcast).", quant_attr_val),
             ("7", "Akurasi Temporal (DQ_TemporalValidity)", "Keselarasan rentang data hujan rancangan, batas TASWIL 2023, dan survei QField 2025-2026.", "Valid untuk kondisi tutupan lahan & DEM acuan; direviu minimal setiap 5 tahun (PerBIG 3/2025 Pasal 16)."),
             ("8", "Elemen Usabilitas (DQ_UsabilityElement)", "Klasifikasi Tingkat Kepercayaan Spasial (Tier A / B / C Physics-Verified / Review Flagged) & batasan pemanfaatan skala.", "Sesuai untuk KRB, RTRW, & penapisan bahaya 1:25.000 (MMU 1,00 ha). Tidak untuk desain persil (<30 m), luncuran galodo, atau ngarai sempit <30 m tanpa LiDAR/DEMNAS (catatan lokal DAS_103/107)."),

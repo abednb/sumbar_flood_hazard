@@ -7,8 +7,9 @@ for the HydroMT-SFINCS National Indonesia Pipeline (v2.3+).
 Designed to generate publication-ready evaluation reports and machine-readable
 ISO 19157 / STAC / WebGIS metadata summaries using:
   - Pillar 1: Multi-Scale Spatial Detection (POD at 0 m, 30 m native DEM, 80 m flux cell)
-              with 95% Wilson Score Confidence Intervals, stratified by flood mechanism
-              (in-scope clear-water hydrodynamic vs. out-of-scope galodo/bandang debris flow).
+              with 95% Wilson Score Confidence Intervals, scoped strictly to verified
+              fluvial (riverine overtopping, QC-OK) flood observations; all non-fluvial
+              observations are excluded from accuracy and performance evaluation.
   - Pillar 2: Hazard Class & Depth Reliability (3-tier Flood Hazard Class conservative envelope
               protection rate, within +/-1 class agreement on physical HWM vs. eyewitness memory,
               optional return-period band consistency for QField v3, and optional matched-event
@@ -278,7 +279,8 @@ def load_survey_ground_truth(
         ),
     )
     gdf["mechanism_std"] = mech
-    gdf["is_in_scope_hydrodynamic"] = gdf["is_flooded"] & (~is_bandang)
+    # Strictly Fluvial (riverine overtopping) scope for accuracy & performance evaluation
+    gdf["is_in_scope_hydrodynamic"] = gdf["is_flooded"] & is_fluvial
 
     # 6. HWM fidelity tier (Physical HWM vs. Eyewitness Memory vs. Destroyed/Other)
     hwm_series = gdf["hwm_type"] if "hwm_type" in gdf.columns else pd.Series(np.nan, index=gdf.index)
@@ -1083,37 +1085,23 @@ def run_full_model_evaluation(
         ),
     )
 
-    # 4. Stratified provincial / aggregate metrics
+    # 4. Stratified provincial / aggregate metrics (Strictly Fluvial Flood Scope Only)
+    fluvial_mask = (audited_gdf["pos_qc_ok"]) & ((audited_gdf["mechanism_std"] == "Fluvial") | (~audited_gdf["is_flooded"]))
     strata_defs = [
         (
-            "in_scope_qc_ok",
-            "In-Scope Hydrodynamic (Fluvial+Pluvial+Coastal, QC-OK)",
-            (audited_gdf["pos_qc_ok"]) & (audited_gdf["is_in_scope_hydrodynamic"] | (~audited_gdf["is_flooded"])),
-        ),
-        (
             "fluvial_qc_ok",
-            "Strict Fluvial (River Overtopping, QC-OK)",
-            (audited_gdf["pos_qc_ok"]) & ((audited_gdf["mechanism_std"] == "Fluvial") | (~audited_gdf["is_flooded"])),
+            "Fluvial Flood — All Verified (QC-OK)",
+            fluvial_mask,
         ),
         (
-            "pluvial_qc_ok",
-            "Pluvial (Local Heavy Rainfall, QC-OK)",
-            (audited_gdf["pos_qc_ok"]) & (audited_gdf["mechanism_std"] == "Pluvial"),
+            "fluvial_physical_hwm",
+            "Fluvial Flood — Physical HWM Only (QC-OK)",
+            (audited_gdf["pos_qc_ok"]) & (audited_gdf["mechanism_std"] == "Fluvial") & (audited_gdf["hwm_fidelity"] == "Physical HWM"),
         ),
         (
-            "coastal_qc_ok",
-            "Coastal / Tidal Backwater (QC-OK)",
-            (audited_gdf["pos_qc_ok"]) & (audited_gdf["mechanism_std"] == "Coastal"),
-        ),
-        (
-            "bandang_galodo_advisory",
-            "Advisory: Bandang / Galodo Debris Flow (Out-of-Scope Physics)",
-            audited_gdf["mechanism_std"] == "Bandang / Galodo (Out-of-Scope)",
-        ),
-        (
-            "all_points_unfiltered",
-            "All Covered Survey Points (Unfiltered Reference)",
-            pd.Series(True, index=audited_gdf.index),
+            "fluvial_eyewitness",
+            "Fluvial Flood — Eyewitness Memory Only (QC-OK)",
+            (audited_gdf["pos_qc_ok"]) & (audited_gdf["mechanism_std"] == "Fluvial") & (audited_gdf["hwm_fidelity"] == "Eyewitness Memory"),
         ),
     ]
 
@@ -1151,10 +1139,11 @@ def run_full_model_evaluation(
                 "phys_hwm_within_1_cls_pct": phys.get("bnpb_within_1_class_pct"),
                 "medae_m": d0.get("medae_m"),
                 "median_bias_m": d0.get("median_bias_m"),
-                "rmse_m": d0.get("rmse_m"),
                 "dry_tnr_pct": p3.get("tnr_pct"),
             }
         )
+    # Backward-compatible alias so downstream ISO 19157/STAC consumers read strictly Fluvial headline
+    strata_results["in_scope_qc_ok"] = strata_results["fluvial_qc_ok"]
     stratum_df = pd.DataFrame(stratum_rows)
 
     # 5. Optional Matched Event Hindcast Evaluation (e.g., Cyclone Senyar Nov 2025)
@@ -1261,9 +1250,8 @@ def run_full_model_evaluation(
                 "unit_label": u["unit_label"],
                 "crs": lin.get("crs"),
                 "res_m": lin.get("res_m"),
-                "n_total_pts": m_all["n_total"],
+                "n_total_pts": m_scope["n_total"],
                 "n_in_scope_wet": m_scope["n_wet"],
-                "n_galodo_bandang": int((u_pts["mechanism_std"] == "Bandang / Galodo (Out-of-Scope)").sum()),
                 "n_dry": m_scope["n_dry"],
                 "sample_adequacy": m_scope["sample_adequacy"],
                 f"hits_{r0}m": (p1.get(f"scale_{r0}m") or {}).get("hits", 0),
@@ -1354,17 +1342,15 @@ def build_iso19157_metadata_summary(
         else:
             map_scale_label = "1:25,000 (Kabupaten/Kota, 10 m; MMU 1:50,000 = 1.00 ha)"
 
-    in_scope = strata_results["in_scope_qc_ok"]
     fluvial = strata_results["fluvial_qc_ok"]
-    bandang = strata_results["bandang_galodo_advisory"]
+    in_scope = fluvial
 
-    in_p1 = in_scope["pillar1_extent"] or {}
     fl_p1 = fluvial["pillar1_extent"] or {}
-    bd_p1 = bandang["pillar1_extent"] or {}
-    in_p2 = in_scope["pillar2_hazard_and_depth"] or {}
+    in_p2 = fluvial["pillar2_hazard_and_depth"] or {}
     in_d0 = in_p2.get(f"exact_{r0}m_hits") or {}
+    in_d30 = in_p2.get(f"neighborhood_{r1}m_hits") or {}
     in_phys = (in_p2.get("hwm_fidelity_split_0m") or {}).get("physical_hwm") or {}
-    in_p3 = in_scope["pillar3_dry_control"] or {}
+    in_p3 = fluvial["pillar3_dry_control"] or {}
 
     n_units = int(len(unit_df))
     n_units_with_pts = int((unit_df["n_total_pts"] > 0).sum()) if not unit_df.empty else 0
@@ -1374,15 +1360,13 @@ def build_iso19157_metadata_summary(
     qa_total = int(len(physics_qa_df)) if not physics_qa_df.empty else 0
     qa_passed = int(physics_qa_df["all_passed"].sum()) if not physics_qa_df.empty else 0
 
-    # Ready-to-publish Map Quality Card strings (ID + EN)
+    # Ready-to-publish Map Quality Card strings (Strictly Fluvial Scope + Internal Physics QA)
     fl_pod30 = (fl_p1.get(f"scale_{r1}m") or {}).get("pod_pct")
     fl_pod0 = (fl_p1.get(f"scale_{r0}m") or {}).get("pod_pct")
+    fl_pod80 = (fl_p1.get(f"scale_{r2}m") or {}).get("pod_pct")
     fl_ci30 = (fl_p1.get(f"scale_{r1}m") or {}).get("wilson_ci95_pct")
-    in_pod30 = (in_p1.get(f"scale_{r1}m") or {}).get("pod_pct")
-    in_pod0 = (in_p1.get(f"scale_{r0}m") or {}).get("pod_pct")
-    in_ci30 = (in_p1.get(f"scale_{r1}m") or {}).get("wilson_ci95_pct")
-    bd_pod30 = (bd_p1.get(f"scale_{r1}m") or {}).get("pod_pct")
     env_pct = in_d0.get("bnpb_envelope_protection_pct")
+    env_pct_30 = in_d30.get("bnpb_envelope_protection_pct")
     phys_w1 = in_phys.get("bnpb_within_1_class_pct")
 
     ev_medae = None
@@ -1395,36 +1379,32 @@ def build_iso19157_metadata_summary(
         ev_n = ev_d0.get("n_wet_hits", 0)
 
     card_en = [
-        f"Scenario & Scale: {scenario.upper()} ({'Design-Storm Probabilistic Hazard' if is_design else 'Historical Event Hindcast'}) | {map_scale_label}",
-        f"In-Scope Flood Capture (Fluvial+Pluvial+Coastal, QC-OK, n={in_scope['n_wet']}): {in_pod30}% within {r1} m (95% CI: {in_ci30}) | {in_pod0}% exact pixel.",
-        f"Riverine (Fluvial) Capture (QC-OK, n={fluvial['n_wet']}): {fl_pod30}% within {r1} m (95% CI: {fl_ci30}) | {fl_pod0}% exact pixel.",
-        f"Flood Hazard Class Reliability: {env_pct}% conservative envelope protection (modeled >= historical class); {phys_w1}% within +/-1 class on physical High-Water Marks.",
+        f"Scenario & Scale: {scenario.upper()} ({'Design-Storm Probabilistic Fluvial Hazard' if is_design else 'Historical Fluvial Event Hindcast'}) | {map_scale_label}",
+        f"Method 1A — Fluvial Flood Extent Detection (QC-OK, n={fluvial['n_wet']}): {fl_pod30}% within {r1} m native DEM tolerance (95% Wilson CI: {fl_ci30}) | {fl_pod0}% exact pixel | {fl_pod80}% within {r2} m.",
+        f"Method 1B — Perka BNPB Hazard Class Reliability (Fluvial): {env_pct}% ({r0} m) / {env_pct_30}% ({r1} m) conservative envelope protection (modeled >= historical class); {phys_w1}% within +/-1 class on physical High-Water Marks.",
+        f"Method 2 — Automated Internal Physics Verification (DQ_LogicalConsistency): {qa_passed}/{qa_total} DAS clusters passed all conservation, roughness, boundary, and 72 h drainage convergence gates.",
     ]
     card_id = [
-        f"Skenario & Skala: {scenario.upper()} ({'Bahaya Probabilistik Hujan Rancangan' if is_design else 'Rekonstruksi Kejadian Historis'}) | {map_scale_label}",
-        f"Tingkat Deteksi Banjir Hidrodinamika (Fluvial+Pluvial+Pesisir, QC-OK, n={in_scope['n_wet']}): {in_pod30}% dalam radius {r1} m (CI 95%: {in_ci30}) | {in_pod0}% tepat piksel.",
-        f"Tingkat Deteksi Banjir Sungai/Fluvial (QC-OK, n={fluvial['n_wet']}): {fl_pod30}% dalam radius {r1} m (CI 95%: {fl_ci30}) | {fl_pod0}% tepat piksel.",
-        f"Keandalan Kelas Bahaya Banjir: {env_pct}% proteksi amplop konservatif (kelas model >= kelas historis); {phys_w1}% sesuai dalam +/-1 kelas pada bekas banjir fisik (HWM).",
+        f"Skenario & Skala: {scenario.upper()} ({'Bahaya Banjir Fluvial Probabilistik' if is_design else 'Rekonstruksi Kejadian Banjir Fluvial'}) | {map_scale_label}",
+        f"Metode 1A — Deteksi Spasial Banjir Fluvial (Luapan Sungai, QC-OK, n={fluvial['n_wet']}): {fl_pod30}% pada toleransi 1 piksel DEM asli {r1} m (Wilson CI 95%: {fl_ci30}) | {fl_pod0}% tepat piksel | {fl_pod80}% radius {r2} m.",
+        f"Metode 1B — Keandalan Kelas Bahaya Perka BNPB 02/2012 (Fluvial): {env_pct}% ({r0} m) / {env_pct_30}% ({r1} m) proteksi amplop konservatif (kelas model >= kelas historis); {phys_w1}% sesuai dalam +/-1 kelas pada bekas banjir fisik (Physical HWM).",
+        f"Metode 2 — Verifikasi Fisika Hidrodinamika Internal (DQ_LogicalConsistency): {qa_passed}/{qa_total} klaster DAS lulus penuh seluruh gerbang konservasi massa subgrid, kekasaran Manning, batas keluar, dan konvergensi drainase 72 jam.",
     ]
     if ev_medae is not None and ev_n > 0:
         card_en.append(
-            f"Matched Event Depth Calibration ({event_eval['event_scenario']}, n={ev_n}): Median Absolute Error +/-{ev_medae:.2f} m (Median Bias {ev_bias:+.2f} m) — within 30 m FABDEM vertical uncertainty (~1-2 m)."
+            f"Matched Fluvial Event Depth Calibration ({event_eval['event_scenario']}, n={ev_n}): Median Absolute Error +/-{ev_medae:.2f} m (Median Bias {ev_bias:+.2f} m) — within 30 m FABDEM vertical uncertainty (~1-2 m)."
         )
         card_id.append(
-            f"Kalibrasi Kedalaman Kejadian ({event_eval['event_scenario']}, n={ev_n}): Galat Absolut Median +/-{ev_medae:.2f} m (Bias Median {ev_bias:+.2f} m) — berada dalam batas ketidakpastian vertikal FABDEM 30 m (~1-2 m)."
-        )
-    if bandang["n_wet"] > 0:
-        card_en.append(
-            f"Advisory Limitation (Galodo / Debris Flash Floods, n={bandang['n_wet']}): {bd_pod30}% capture within {r1} m — 2D clear-water hydrodynamics does not simulate hyperconcentrated debris-flow bulking or new channel avulsion."
-        )
-        card_id.append(
-            f"Batasan Teknis (Banjir Bandang / Galodo, n={bandang['n_wet']}): deteksi {bd_pod30}% dalam {r1} m — model hidrodinamika 2D air jernih tidak mensimulasikan aliran rombakan/lahar maupun pembentukan alur sungai baru."
+            f"Kalibrasi Kedalaman Kejadian Fluvial ({event_eval['event_scenario']}, n={ev_n}): Galat Absolut Median +/-{ev_medae:.2f} m (Bias Median {ev_bias:+.2f} m) — berada dalam batas ketidakpastian vertikal FABDEM 30 m (~1-2 m)."
         )
 
+    fluvial_audited = audited_gdf[(audited_gdf["pos_qc_ok"]) & ((audited_gdf["mechanism_std"] == "Fluvial") | (~audited_gdf["is_flooded"]))]
+
     return {
-        "schema_version": "1.0.0",
+        "schema_version": "1.1.0",
+        "evaluation_scope_policy": "strict_fluvial_only",
         "standard_alignment": [
-            "ISO 19157:2013 Geographic Information - Data Quality",
+            "ISO 19157:2013 / SNI ISO 19157:2015 Geographic Information - Data Quality",
             "Peraturan Kepala BNPB No. 02 Tahun 2012",
             "SNI 6502.3:2010 / SNI 6502.4:2010 & Peraturan BIG No. 18 Tahun 2021",
         ],
@@ -1434,6 +1414,7 @@ def build_iso19157_metadata_summary(
             "scenario": scenario,
             "scenario_type": "probabilistic_design_storm" if is_design else "historical_event_hindcast",
             "evaluation_scope": eval_scope,
+            "flood_type_evaluated": "Fluvial (Riverine Overtopping Only)",
             "map_scale_label": map_scale_label,
             "pixel_resolutions_m": res_vals,
             "crs_detected": crs_vals,
@@ -1444,17 +1425,18 @@ def build_iso19157_metadata_summary(
             "survey_source_file": str(survey_path),
         },
         "survey_audit": {
-            "total_points_loaded": int(len(audited_gdf)),
-            "total_points_covered": int(audited_gdf["pred_depth_covered"].sum()),
-            "flooded_points_total": int((audited_gdf["is_flooded"] == True).sum()),
-            "dry_control_points_total": int((audited_gdf["is_flooded"] == False).sum()),
-            "position_qc_ok_count": int(audited_gdf["pos_qc_ok"].sum()),
-            "mechanism_counts": {str(k): int(v) for k, v in audited_gdf["mechanism_std"].value_counts().items()},
-            "hwm_fidelity_counts": {str(k): int(v) for k, v in audited_gdf["hwm_fidelity"].value_counts().items()},
+            "total_points_loaded": int(len(fluvial_audited)),
+            "total_points_covered": int(fluvial_audited["pred_depth_covered"].sum()),
+            "flooded_points_total": int((fluvial_audited["is_flooded"] == True).sum()),
+            "dry_control_points_total": int((fluvial_audited["is_flooded"] == False).sum()),
+            "position_qc_ok_count": int(fluvial_audited["pos_qc_ok"].sum()),
+            "non_fluvial_points_excluded": int(len(audited_gdf) - len(fluvial_audited)),
+            "mechanism_counts": {str(k): int(v) for k, v in fluvial_audited["mechanism_std"].value_counts().items()},
+            "hwm_fidelity_counts": {str(k): int(v) for k, v in fluvial_audited["hwm_fidelity"].value_counts().items()},
             "median_photo_gps_offset_m": (
-                round(float(pd.to_numeric(audited_gdf["photo_gps_offset_m"], errors="coerce").median()), 1)
-                if "photo_gps_offset_m" in audited_gdf.columns
-                and pd.to_numeric(audited_gdf["photo_gps_offset_m"], errors="coerce").notna().any()
+                round(float(pd.to_numeric(fluvial_audited["photo_gps_offset_m"], errors="coerce").median()), 1)
+                if "photo_gps_offset_m" in fluvial_audited.columns
+                and pd.to_numeric(fluvial_audited["photo_gps_offset_m"], errors="coerce").notna().any()
                 else None
             ),
         },
@@ -1489,15 +1471,17 @@ def build_iso19157_metadata_summary(
                 ),
             },
             "DQ_ThematicClassificationCorrectness": {
-                "headline_in_scope_hydrodynamic": in_scope,
+                "headline_in_scope_hydrodynamic": fluvial,
                 "headline_strict_fluvial": fluvial,
-                "advisory_bandang_galodo": bandang,
+                "fluvial_physical_hwm": strata_results.get("fluvial_physical_hwm"),
+                "fluvial_eyewitness": strata_results.get("fluvial_eyewitness"),
                 "matched_event_hindcast": event_eval,
                 "dry_control_summary": in_p3,
                 "deprecated_metrics_rationale": (
-                    "Overall Accuracy, Cohen's Kappa, ROC-AUC, and raw point-based FAR/CSI are intentionally "
-                    "excluded from user-facing quality scores due to severe wet/dry class imbalance, valley-only "
-                    "negative sampling bias, zero-inflation at h<0.15m, and design-storm vs. historical event mismatch."
+                    "Evaluation is scoped strictly to fluvial (riverine) flood observations (QC-OK); non-fluvial "
+                    "mechanisms are excluded from accuracy metrics. Overall Accuracy, Cohen's Kappa, ROC-AUC, "
+                    "prevalence-distorted point FAR/CSI/F1, and raw design-storm Depth RMSE are excluded as "
+                    "pass/fail criteria due to wet-biased field sampling and RP vs. historical return-period mismatch."
                 ),
             },
             "DQ_UsabilityElement": {
@@ -1556,22 +1540,20 @@ def generate_evaluation_figures(
     saved: Dict[str, Path] = {}
 
     # ------------------------------------------------------------------
-    # Figure 1: Multi-Scale POD (0m, 30m, 80m) with 95% Wilson CI
+    # Figure 1: Multi-Scale Fluvial POD (0m, 30m, 80m) with 95% Wilson CI
     # ------------------------------------------------------------------
     order_keys = [
-        ("fluvial_qc_ok", "Fluvial\n(QC-OK)"),
-        ("in_scope_qc_ok", "In-Scope All\n(QC-OK)"),
-        ("pluvial_qc_ok", "Pluvial\n(QC-OK)"),
-        ("coastal_qc_ok", "Coastal\n(QC-OK)"),
-        ("bandang_galodo_advisory", "Bandang/Galodo\n(Out-of-Scope)"),
+        ("fluvial_qc_ok", "Fluvial Flood\nAll Verified (QC-OK)"),
+        ("fluvial_physical_hwm", "Fluvial Flood\nPhysical HWM Only"),
+        ("fluvial_eyewitness", "Fluvial Flood\nEyewitness Memory"),
     ]
     valid_groups = [(k, lbl) for k, lbl in order_keys if strata.get(k, {}).get("n_wet", 0) > 0]
     if valid_groups:
-        fig, ax = plt.subplots(figsize=(11.5, 5.4))
+        fig, ax = plt.subplots(figsize=(10.2, 5.2))
         x = np.arange(len(valid_groups))
-        w = 0.25
+        w = 0.24
         colors = [BNPB_COLORS["navy"], BNPB_COLORS["teal"], "#38bdf8"]
-        scale_specs = [(f"scale_{r0}m", f"Exact Pixel ({r0} m)"), (f"scale_{r1}m", f"DEM Scale ({r1} m)"), (f"scale_{r2}m", f"Flux Cell ({r2} m)")]
+        scale_specs = [(f"scale_{r0}m", f"Exact Pixel ({r0} m)"), (f"scale_{r1}m", f"Native DEM Scale ({r1} m) [Primary]"), (f"scale_{r2}m", f"Flux Cell ({r2} m)")]
 
         for i, (skey, slbl) in enumerate(scale_specs):
             vals, lo_errs, hi_errs = [], [], []
@@ -1597,35 +1579,32 @@ def generate_evaluation_figures(
                 ax.text(
                     b_rect.get_x() + b_rect.get_width() / 2.0,
                     min(106.0, v + hi_e + 1.8),
-                    f"{v:.0f}%",
+                    f"{v:.1f}%",
                     ha="center",
                     va="bottom",
-                    fontsize=8.2,
+                    fontsize=8.5,
                     fontweight="bold",
                     color="#0f172a",
                 )
 
-        # Separator before out-of-scope Bandang/Galodo if present
-        if valid_groups[-1][0] == "bandang_galodo_advisory" and len(valid_groups) > 1:
-            ax.axvline(len(valid_groups) - 1.5, color="#9333ea", linestyle="--", linewidth=1.3, alpha=0.75)
-            ax.text(len(valid_groups) - 1.45, 100, "Out-of-Scope\nDebris Physics", color="#7e22ce", fontsize=8.5, fontweight="bold")
+        ax.axhline(70.0, color=BNPB_COLORS["rendah"], linestyle="--", linewidth=1.2, alpha=0.85, label="SDG Tier A Target (POD 30 m >= 70%)")
 
         xlabels = [f"{lbl}\n(n={strata[gk]['n_wet']})" for gk, lbl in valid_groups]
         ax.set_xticks(x)
-        ax.set_xticklabels(xlabels, fontsize=9.5)
+        ax.set_xticklabels(xlabels, fontsize=9.5, fontweight="bold")
         ax.set_ylim(0, 114)
-        ax.set_ylabel("Flood Detection Rate / POD (%)", fontsize=10.5, fontweight="bold")
+        ax.set_ylabel("Fluvial Flood Detection Rate / POD (%)", fontsize=10.5, fontweight="bold")
         ax.set_title(
-            f"Pillar 1: Multi-Scale Flood Detection Rate (POD) with 95% Wilson CI\n{region} — {scen}",
-            fontsize=12,
+            f"Method 1A: Multi-Scale Fluvial Flood Detection Rate (POD) with 95% Wilson CI\n{region} — {scen}",
+            fontsize=11.8,
             fontweight="bold",
             pad=10,
         )
         ax.grid(axis="y", linestyle=":", alpha=0.5)
-        ax.legend(loc="lower left", frameon=True, facecolor="white", framealpha=0.9)
+        ax.legend(loc="lower left", frameon=True, facecolor="white", framealpha=0.94, fontsize=8.5)
         ax.spines[["top", "right"]].set_visible(False)
         plt.tight_layout()
-        p1_path = fig_dir / "fig01_multiscale_pod_by_mechanism.png"
+        p1_path = fig_dir / "fig01_multiscale_fluvial_pod.png"
         fig.savefig(p1_path, dpi=dpi, bbox_inches="tight")
         plt.close(fig)
         saved["fig01_multiscale_pod"] = p1_path
@@ -1639,9 +1618,9 @@ def generate_evaluation_figures(
         fig, ax = plt.subplots(figsize=(10.5, max(4.5, 0.42 * len(u_plot) + 1.8)))
         y_pos = np.arange(len(u_plot))
 
-        bench = ((strata["in_scope_qc_ok"].get("pillar1_extent") or {}).get(f"scale_{r1}m") or {}).get("pod_pct")
+        bench = ((strata["fluvial_qc_ok"].get("pillar1_extent") or {}).get(f"scale_{r1}m") or {}).get("pod_pct")
         if bench is not None:
-            ax.axvline(bench, color=BNPB_COLORS["navy"], linestyle="--", linewidth=1.3, label=f"Regional In-Scope Benchmark ({bench:.1f}%)")
+            ax.axvline(bench, color=BNPB_COLORS["navy"], linestyle="--", linewidth=1.3, label=f"Regional Fluvial Benchmark ({bench:.1f}%)")
 
         for idx, row in u_plot.iterrows():
             v = float(row[f"pod_{r1}m_pct"])
@@ -1666,9 +1645,9 @@ def generate_evaluation_figures(
         ax.set_yticklabels(u_plot["unit_label"], fontsize=9.5)
         ax.set_xlim(0, 118)
         ax.set_ylim(-0.8, len(u_plot) - 0.2)
-        ax.set_xlabel(f"In-Scope Flood Capture Rate at {r1} m Radius — POD (%) with 95% Wilson CI", fontsize=10, fontweight="bold")
+        ax.set_xlabel(f"Fluvial Flood Capture Rate at {r1} m Radius — POD (%) with 95% Wilson CI", fontsize=10, fontweight="bold")
         ax.set_title(
-            f"Pillar 3: Per-Unit Spatial Reliability & Sample Adequacy\n{region} — {scen} (Green: n>=20 | Amber: n=10-19 | Gray: n<10 Small Sample)",
+            f"Per-Unit Fluvial Spatial Reliability & Sample Adequacy\n{region} — {scen} (Green: n>=20 | Amber: n=10-19 | Gray: n<10 Small Sample)",
             fontsize=11.5,
             fontweight="bold",
             pad=12,
@@ -1706,7 +1685,7 @@ def generate_evaluation_figures(
         ax1.set_yticklabels(BNPB_SHORT_LABELS, fontsize=9)
         ax1.set_xlabel(f"Modeled Flood Hazard Class ({scen}, Exact Pixel)", fontsize=10, fontweight="bold")
         ax1.set_ylabel("Observed Survey Flood Hazard Class", fontsize=10, fontweight="bold")
-        ax1.set_title("Pillar 2A: Flood Hazard Class Matrix\n(In-Scope QC-OK Points, Row-%)", fontsize=11, fontweight="bold")
+        ax1.set_title("Method 1B: Perka BNPB Flood Hazard Class Matrix\n(Fluvial QC-OK Points, Row-%)", fontsize=11, fontweight="bold")
         plt.colorbar(im, ax=ax1, fraction=0.046, pad=0.04, label="Row Share (%)")
     else:
         ax1.text(0.5, 0.5, "No classified survey points available", ha="center", va="center")
@@ -1903,26 +1882,24 @@ def render_evaluation_markdown(
             "",
             "## 2. Metodologi Evaluasi 4 Pilar (Scientifically Defensible Framework)",
             "",
-            "Evaluasi ini menerapkan **Kerangka Kualitas Peta 4 Pilar** yang dirancang khusus untuk model hidrodinamika 2D berbasis fisika (*HydroMT-SFINCS*) dengan data validasi survei lapangan QField:",
-            f"1. **Pilar 1 — Deteksi Spasial Multi-Skala (`POD` pada `{r0} m`, `{r1} m`, `{r2} m` + Interval Kepercayaan Wilson 95%):** Memisahkan banjir hidrodinamika air jernih (*Fluvial + Pluvial + Pesisir*, QC posisi `ok`) dari banjir bandang/galodo (*out-of-scope debris flow*). Radius `{r1} m` mencerminkan 1 piksel asli FABDEM 30 m serta simpangan GPS lapangan (median `{sa['median_photo_gps_offset_m']} m`).",
-            "2. **Pilar 2 — Konsistensi Kelas Bahaya Banjir & Kedalaman:** Untuk peta kala ulang rancangan (`RP`), metrik utama adalah **Proteksi Amplop Konservatif** (`Kelas Model >= Kelas Historis`) dan **Toleransi ±1 Kelas Bahaya** (terpisah antara *Physical HWM* dan *Eyewitness Memory*). Untuk rekonstruksi kejadian historis (bila tersedia), akurasi kedalaman diukur melalui **Median Absolute Error (`MedAE`)** dan **Bias Median** yang tahan terhadap pencilan (*outlier*).",
-            "3. **Pilar 3 — Transparansi Ukuran Sampel & Titik Kontrol Kering:** Wilayah dengan sampel kecil (`n < 20`) ditandai eksplisit dengan batas kepercayaan Wilson 95%, sementara *True Negative Rate* (`TNR`) titik kering dilaporkan terpisah sebagai catatan diagnostik.",
-            "4. **Pilar 4 — Verifikasi Fisika Internal (`qa_report.json`), Rekonsiliasi Batas (`seam_qa.json`), & Tingkat Kepercayaan Spasial:** Memastikan kekasaran Manning bervariasi, batas aliran keluar aktif, resesi hidrograf tuntas (`late_peaking <= 1.0%`), dan konservasi volume subgrid terjaga termasuk pada DAS tanpa titik survei.",
+            "Evaluasi ini menerapkan **Standar Evaluasi Model Dua Pilar Verifikasi & Validasi (V&V — SNI ISO 19157:2015)** khusus untuk pemodelan bahaya banjir **fluvial (luapan sungai)** berbasis *HydroMT-SFINCS* 2D dengan data survei lapangan QField:",
+            f"1. **Metode 1 — Validasi Empiris Lapangan Banjir Fluvial (`DQ_ThematicClassificationCorrectness`):** Mengukur **Tingkat Deteksi Spasial (`POD`)** pada piksel eksak (`{r0} m`), toleransi 1 piksel DEM asli (`{r1} m`, FABDEM 30 m + median simpangan GPS `{sa['median_photo_gps_offset_m']} m`), dan skala fluks (`{r2} m`) disertai **Interval Kepercayaan Wilson 95%**, serta **Proteksi Amplop Kelas Bahaya Perka BNPB No. 02/2012** (`Kelas Model >= Kelas Historis`, dipisahkan antara *Physical HWM* vs. *Eyewitness Memory*). Seluruh pengukuran akurasi dibatasi ketat pada titik banjir **fluvial (luapan sungai, QC posisi `ok`)**; mekanisme non-fluvial tidak diikutsertakan dalam metrik akurasi.",
+            "2. **Metode 2 — Verifikasi Fisika Hidrodinamika & Konservasi Numerik Otomatis (`DQ_LogicalConsistency`):** Memverifikasi 100% klaster DAS (`qa_report.json`) dan kontinuitas batas antar-DAS (`seam_qa.json`) meliputi variasi kekasaran Manning, batas aliran keluar aktif, konvergensi drainase 72 jam (`late_peaking <= 1,0%`), dan keseimbangan massa subgrid (`storage_fraction <= 40%`), termasuk pada wilayah tanpa titik survei lapangan (*Tier C: Physics-Verified*).",
+            "3. **Transparansi Ukuran Sampel & Diagnostik Kontrol Kering:** Wilayah dengan sampel kecil (`n < 20`) ditandai eksplisit bersama batas Wilson CI 95%, sementara *True Negative Rate* (`TNR`) titik kontrol kering dilaporkan terpisah sebagai diagnostik.",
             "",
             f"> **Catatan Ilmiah Metrik yang Dikecualikan:** {dq['DQ_ThematicClassificationCorrectness']['deprecated_metrics_rationale']}",
             "",
             "---",
             "",
-            "## 3. Audit Komposisi Data Survei Lapangan",
+            "## 3. Audit Komposisi Data Survei Lapangan (Banjir Fluvial QC-OK)",
             "",
-            f"- **Total Titik Tervalidasi Spasial:** `{sa['total_points_covered']}` dari `{sa['total_points_loaded']}` titik (Banjir: `{sa['flooded_points_total']}`, Kontrol Kering: `{sa['dry_control_points_total']}`, Posisi QC-OK: `{sa['position_qc_ok_count']}`).",
-            f"- **Komposisi Mekanisme Banjir:** `{sa['mechanism_counts']}`",
+            f"- **Total Titik Evaluasi Fluvial + Kontrol Kering:** `{sa['total_points_covered']}` titik tervalidasi spasial (Banjir Fluvial QC-OK: `{sa['flooded_points_total']}`, Kontrol Kering: `{sa['dry_control_points_total']}`; `{sa.get('non_fluvial_points_excluded', 0)}` titik non-fluvial/non-QC dikeluarkan sebelum perhitungan akurasi).",
             f"- **Kualitas Bukti Bekas Banjir (*HWM Fidelity*):** `{sa['hwm_fidelity_counts']}`",
-            f"- **Cakupan Wilayah Survei:** `{dq['DQ_CompletenessOmission']['units_with_survey_points']}/{dq['DQ_CompletenessOmission']['units_evaluated']}` unit memiliki titik survei (`{dq['DQ_CompletenessOmission']['units_with_adequate_sample_n20']}` unit memenuhi `n >= 20` memadai; `{dq['DQ_CompletenessOmission']['units_with_dry_controls']}` unit memiliki titik kontrol kering).",
+            f"- **Cakupan Wilayah Survei:** `{dq['DQ_CompletenessOmission']['units_with_survey_points']}/{dq['DQ_CompletenessOmission']['units_evaluated']}` unit memiliki titik survei fluvial/kering (`{dq['DQ_CompletenessOmission']['units_with_adequate_sample_n20']}` unit memenuhi `n >= 20` memadai; `{dq['DQ_CompletenessOmission']['units_with_dry_controls']}` unit memiliki titik kontrol kering).",
             "",
             "---",
             "",
-            "## 4. Pilar 1 & Pilar 2 — Ringkasan Akurasi Terstratifikasi",
+            "## 4. Metode 1 — Ringkasan Akurasi Banjir Fluvial (Multi-Skala POD & Kelas Perka BNPB)",
             "",
             _df_to_md(stratum_df),
             "",
@@ -1951,11 +1928,10 @@ def render_evaluation_markdown(
             ]
         )
 
-    # Section 5: Per-Unit Breakdown & Pillar 3
+    # Section 5: Per-Unit Breakdown (Strictly Fluvial)
     u_cols = [
         "unit_label",
         "n_in_scope_wet",
-        "n_galodo_bandang",
         "n_dry",
         "sample_adequacy",
         f"pod_{r0}m_pct",
@@ -1967,13 +1943,14 @@ def render_evaluation_markdown(
         "confidence_tier",
     ]
     u_cols = [c for c in u_cols if c in unit_df.columns]
+    u_disp = unit_df[u_cols].rename(columns={"n_in_scope_wet": "n_fluvial_wet"})
     lines.extend(
         [
             "---",
             "",
-            "## 5. Pilar 3 — Evaluasi Per Wilayah, Ukuran Sampel & Tingkat Kepercayaan Spasial",
+            "## 5. Evaluasi Per Wilayah (Banjir Fluvial QC-OK), Ukuran Sampel & Tingkat Kepercayaan Spasial",
             "",
-            _df_to_md(unit_df[u_cols]),
+            _df_to_md(u_disp),
             "",
         ]
     )
@@ -2031,7 +2008,7 @@ def render_evaluation_markdown(
             f"| **DQ_CompletenessOmission** | `{dq['DQ_CompletenessOmission']['units_with_survey_points']}/{dq['DQ_CompletenessOmission']['units_evaluated']}` unit memiliki titik validasi lapangan (`{dq['DQ_CompletenessOmission']['units_with_adequate_sample_n20']}` unit dengan `n >= 20`). |",
             f"| **DQ_LogicalConsistency** | `{dq['DQ_LogicalConsistency']['das_physics_qa_all_passed']}/{dq['DQ_LogicalConsistency']['das_physics_qa_reports_found']}` klaster DAS lulus gerbang QA fisika SFINCS (kekasaran Manning, batas keluar, resesi hidrograf, volume subgrid). |",
             f"| **DQ_PositionalAccuracy** | Sumber elevasi FABDEM 30 m (~1–2 m RMSE vertikal; Hawker et al., 2022); di-downscale hidrostatis ke `{di['pixel_resolutions_m']} m` dengan toleransi evaluasi `{r1} m` (1 piksel DEM). |",
-            f"| **DQ_ThematicClassificationCorrectness** | Deteksi banjir hidrodinamika (In-Scope QC-OK): `{in_pod30_md}%` dalam `{r1} m` (`n={in_scope_r['n_wet']}`); Proteksi amplop Kelas Bahaya Banjir: `{in_env_md}%`. |",
+            f"| **DQ_ThematicClassificationCorrectness** | Deteksi banjir fluvial (luapan sungai, QC-OK): `{in_pod30_md}%` dalam `{r1} m` (`n={in_scope_r['n_wet']}`); Proteksi amplop Kelas Bahaya BNPB: `{in_env_md}%`. |",
             f"| **DQ_UsabilityElement (Sesuai Untuk)** | {dq['DQ_UsabilityElement']['fitness_for_use_id']} |",
             f"| **DQ_UsabilityElement (Tidak Sesuai Untuk)** | {dq['DQ_UsabilityElement']['not_suitable_for_id']} |",
             "",

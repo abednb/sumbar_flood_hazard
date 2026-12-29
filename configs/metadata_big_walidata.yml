@@ -87,9 +87,9 @@ product:
   supplemental_info_id: >
     Skala produk resmi ditetapkan pada 1:25.000 (ukuran piksel 10 m) dengan batas Minimum Mapping
     Unit (MMU) 1,00 ha mengikuti resolusi DEM sumber FABDEM 30 m dan standar Perka BNPB No. 02/2012.
-    Model hidrodinamika 2D air jernih (clear-water) mencakup banjir fluvial, pluvial, dan pesisir;
+    Produk dan evaluasi akurasi model difokuskan ketat pada bahaya banjir fluvial (luapan sungai);
     tidak memodelkan aliran rombakan/banjir bandang bermuatan sedimen ekstrem (galodo/lahar)
-    maupun infrastruktur pengendali mikro (<30 m) yang belum terasimilasi data BWS.
+    maupun infrastruktur drainase mikro (<30 m) yang belum terasimilasi data BWS.
 
 # ------------------------------------------------------------------------------
 # 2. IDENTITAS INSTITUSI — WALIDATA (CUSTODIAN) & PRODUSEN DATA (ORIGINATOR)
@@ -367,11 +367,11 @@ lineage:
         batas lereng <5 derajat) yang menjaga piksel interior otoritatif tetap utuh (0,000 m drift).
         Hasil audit kontinuitas disimpan pada seam_qa.json.
     - step: 5
-      title: "Evaluasi Kualitas V&V Dua Pilar ISO 19157 & Pembangkitan Metadata Wajib BIG (Stage 4-5)"
+      title: "Evaluasi Kualitas V&V Dua Pilar ISO 19157 (Banjir Fluvial) & Metadata Wajib BIG (Stage 4-5)"
       description: >
         Evaluasi mutu baku berbasis Verifikasi dan Validasi (V&V) Dua Pilar SNI ISO 19157:
-        (1) Validasi Empiris Lapangan Multi-Skala (POD 0 m & 30 m + Wilson CI 95% pada banjir
-        hidrodinamika air jernih in-scope serta Proteksi Amplop Kelas Perka BNPB No. 02/2012),
+        (1) Validasi Empiris Lapangan Multi-Skala khusus banjir fluvial / luapan sungai
+        (POD 0 m & 30 m + Wilson CI 95% serta Proteksi Amplop Kelas Perka BNPB No. 02/2012),
         dan (2) Verifikasi Fisika Hidrodinamika & Konservasi Numerik Otomatis (qa_report.json &
         seam_qa.json pada 100% klaster DAS termasuk wilayah tanpa survei), dilanjutkan
         pembangkitan otomatis metadata paket XML SNI 8843-1:2019 / SNI ISO 19115-3:2021 +
@@ -385,10 +385,10 @@ evaluation_standard_vv:
   framework_title_id: "Standar Evaluasi Model Dua Pilar Verifikasi & Validasi (V&V) — SNI ISO 19157:2015"
   scientific_basis: "Oberkampf & Roy (2010); Bates & De Roo (2000); Wing et al. (2017, 2018); Hawker et al. (2022); Sadana et al. (2026); Wilson (1927)"
   method_1_external_validation:
-    name_id: "Metode 1 — Validasi Empiris Lapangan Multi-Skala (POD 0 m / 30 m + Proteksi Amplop Kelas BNPB)"
+    name_id: "Metode 1 — Validasi Empiris Lapangan Banjir Fluvial Multi-Skala (POD 0 m / 30 m + Proteksi Amplop Kelas BNPB)"
     iso19157_element: "DQ_ThematicClassificationCorrectness"
-    scope_id: "Seluruh wilayah (Kabupaten/Kota & Provinsi) yang memiliki data survei QField ter-QC (memisahkan banjir air jernih Fluvial+Pluvial+Pesisir dari galodo/bandang out-of-scope)."
-    formula_id: "1A) POD_r = TP_r / (TP_r + FN_r) pada r = 0 m (piksel eksak 10 m) dan r = 30 m (1 piksel asli FABDEM 30 m) disertai Interval Kepercayaan Wilson 95%; 1B) Proteksi Amplop Kelas BNPB = P(Kelas_RP >= Kelas_Obs | Hit Basah) untuk skenario kala ulang ekstrem (RP50/RP100)."
+    scope_id: "Seluruh wilayah (Kabupaten/Kota & Provinsi) yang memiliki data survei QField ter-QC khusus kejadian banjir fluvial / luapan sungai (QC posisi ok; kejadian non-fluvial tidak diikutsertakan dalam pengukuran akurasi)."
+    formula_id: "1A) POD_r = TP_r / (TP_r + FN_r) pada r = 0 m (piksel eksak 10 m) dan r = 30 m (1 piksel asli FABDEM 30 m) disertai Interval Kepercayaan Wilson 95% pada titik banjir fluvial; 1B) Proteksi Amplop Kelas BNPB = P(Kelas_RP >= Kelas_Obs | Hit Basah Fluvial) untuk skenario kala ulang ekstrem (RP50/RP100)."
     pass_criteria_id: "Tier A (Tinggi): POD 30 m >= 70% (n >= 20) DAN Proteksi Amplop Kelas BNPB >= 80%; Tier B (Sedang): POD 30 m >= 60% (n >= 10) atau 50-69% dengan penjelasan mekanisme lokal; Guardrail sampel: n < 10 merujuk tolok ukur provinsi/arketipe; Diagnostik opsional titik kontrol kering (TNR) dilaporkan terpisah (< 3 titik kering tergenang > 1,50 m)."
     review_criteria_id: "POD 30 m < 50% (pada n >= 20), ATAU Proteksi Amplop < 70%, ATAU >= 3 titik kontrol kering tergenang > 1,50 m -> wajib reviu kalibrasi parameter numerik (configs/das_overrides_*.yml) & pencatatan keterbatasan pada DQ_UsabilityElement."
     thresholds:
